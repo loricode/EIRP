@@ -80,18 +80,16 @@ En Oracle, cada servicio tiene su propio usuario. El de `operations-service` no 
 4. **Artifactory no se ejecuta de forma permanente.** Se practica en la etapa 9, sin el resto del entorno en marcha.
 5. **Swift es opcional.** Compilar una aplicación iOS requiere macOS con Xcode, y el equipo de desarrollo usa Windows.
 
+## Observabilidad
+
+Los servicios envían trazas, métricas y logs por OTLP al contenedor `observability`, que reúne el colector de OpenTelemetry, Prometheus, Tempo, Loki y Grafana. Ningún servicio depende de él: si cae, la telemetría se descarta y las órdenes siguen procesándose.
+
+El contexto de cada traza se guarda en Oracle junto al evento o al reproceso, y viaja por RabbitMQ en la cabecera `traceparent`.
+
 ## Límite de memoria
 
-Docker dispone de unos 7,6 GB. Valores medidos en reposo el 29-12-2026:
-
-| Contenedor | Memoria |
-| --- | --- |
-| Oracle Free 23 | 1,9 GB |
-| RabbitMQ 4.4 | 0,1 GB |
-| DynamoDB Local | 0,1 GB |
-
-Quedan unos 5,5 GB para los servicios y la observabilidad. El entorno se divide en perfiles de Compose para arrancar solo lo que necesita cada etapa. Los contenedores de otros proyectos deben estar detenidos.
+Docker dispone de unos 7,6 GB y el entorno completo ocupa unos 4,8 GB; el desglose está en el [README](../README.md#memoria). El entorno se divide en perfiles de Compose cuando una etapa no necesite todos los componentes. Los contenedores de otros proyectos deben estar detenidos.
 
 ## Decisiones detalladas
 
-Las decisiones de cada etapa, con sus alternativas, están en el `design.md` de su cambio dentro de `openspec/changes/`. Las terminadas son [recovery-and-replay](../openspec/changes/archive/2026-12-29-recovery-and-replay/design.md) y [order-event-backbone](../openspec/changes/archive/2026-12-29-order-event-backbone/design.md).
+Las decisiones de cada etapa, con sus alternativas, están en el `design.md` de su cambio dentro de `openspec/changes/`. Las terminadas son [observability](../openspec/changes/archive/2026-12-29-observability//design.md), [recovery-and-replay](../openspec/changes/archive/2026-12-29-recovery-and-replay/design.md) y [order-event-backbone](../openspec/changes/archive/2026-12-29-order-event-backbone/design.md).

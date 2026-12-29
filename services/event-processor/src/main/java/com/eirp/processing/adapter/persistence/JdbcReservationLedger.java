@@ -4,7 +4,9 @@ import com.eirp.processing.application.ReservationLedger;
 import com.eirp.processing.domain.OrderAccepted;
 import com.eirp.processing.domain.Outcome;
 import com.eirp.processing.domain.StockReservation;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -17,6 +19,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Repository
 class JdbcReservationLedger implements ReservationLedger {
@@ -26,11 +30,13 @@ class JdbcReservationLedger implements ReservationLedger {
     private final JdbcClient jdbc;
     private final JdbcTemplate batch;
     private final Clock clock;
+    private final MeterRegistry metrics;
 
-    JdbcReservationLedger(JdbcClient jdbc, JdbcTemplate batch, Clock clock) {
+    JdbcReservationLedger(JdbcClient jdbc, JdbcTemplate batch, Clock clock, MeterRegistry metrics) {
         this.jdbc = jdbc;
         this.batch = batch;
         this.clock = clock;
+        this.metrics = metrics;
     }
 
     @Override
@@ -58,7 +64,7 @@ class JdbcReservationLedger implements ReservationLedger {
                     .param("reason", stored)
                     .param("id", eventId)
                     .update();
-            return new Outcome(stored, now);
+            return decided(event, new Outcome(stored, now));
         }
 
         List<Map.Entry<String, Integer>> lines = List.copyOf(requested.entrySet());
@@ -68,7 +74,21 @@ class JdbcReservationLedger implements ReservationLedger {
         batch.batchUpdate(
                 "INSERT INTO reservation (event_id, sku, quantity) VALUES (?, ?, ?)",
                 lines.stream().map(line -> new Object[] {eventId, line.getKey(), line.getValue()}).toList());
-        return new Outcome(null, now);
+        return decided(event, new Outcome(null, now));
+    }
+
+    /** Mide la orden completa, esperas incluidas. Solo pasa por aquí la primera vez que se aplica el evento. */
+    private Outcome decided(OrderAccepted event, Outcome outcome) {
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                // Son los relojes de dos servicios: un desfase podría dar un valor negativo.
+                Duration elapsed = Duration.between(event.occurredAt(), clock.instant());
+                metrics.timer("eirp.order.completion", "outcome", outcome.status().name())
+                        .record(elapsed.isNegative() ? Duration.ZERO : elapsed);
+            }
+        });
+        return outcome;
     }
 
     /** Bloquea las filas de una en una y siempre en el mismo orden. */

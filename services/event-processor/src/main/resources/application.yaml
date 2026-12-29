@@ -25,12 +25,63 @@ spring:
     publisher-returns: true
     template:
       mandatory: true
+      observation-enabled: true
     listener:
       simple:
+        observation-enabled: true
         concurrency: 4
         prefetch: 10
 
 management:
+  # La telemetría se envía en segundo plano. Si el colector no responde, se descarta lo que no cabe en su cola.
+  tracing:
+    sampling:
+      probability: 1.0
+    baggage:
+      enabled: false
+    export:
+      otlp:
+        enabled: ${TELEMETRY_ENABLED:true}
+  logging:
+    export:
+      otlp:
+        enabled: ${TELEMETRY_ENABLED:true}
+  opentelemetry:
+    resource-attributes:
+      "[service.instance.id]": ${HOSTNAME:${random.uuid}}
+    tracing:
+      export:
+        otlp:
+          endpoint: ${TELEMETRY_URL:http://localhost:4318}/v1/traces
+    logging:
+      export:
+        otlp:
+          endpoint: ${TELEMETRY_URL:http://localhost:4318}/v1/logs
+  otlp:
+    metrics:
+      export:
+        enabled: ${TELEMETRY_ENABLED:true}
+        url: ${TELEMETRY_URL:http://localhost:4318}/v1/metrics
+        step: 10s
+        base-time-unit: seconds
+  observations:
+    enable:
+      spring.security: false
+  metrics:
+    distribution:
+      # Se publican los intervalos, no el percentil: solo así se pueden combinar varias instancias.
+      percentiles-histogram:
+        "[http.server.requests]": true
+        "[spring.rabbit.listener]": true
+        "[eirp.order.completion]": true
+      minimum-expected-value:
+        "[http.server.requests]": 5ms
+        "[spring.rabbit.listener]": 5ms
+        "[eirp.order.completion]": 5ms
+      maximum-expected-value:
+        "[http.server.requests]": 10s
+        "[spring.rabbit.listener]": 30s
+        "[eirp.order.completion]": 10m
   endpoints:
     web:
       exposure:

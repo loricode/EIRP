@@ -36,6 +36,6 @@ class StockReservationTest {
     }
 
     private static OrderAccepted event(Line... lines) {
-        return new OrderAccepted(UUID.randomUUID(), "corr", UUID.randomUUID(), List.of(lines));
+        return new OrderAccepted(UUID.randomUUID(), "corr", java.time.Instant.EPOCH, UUID.randomUUID(), List.of(lines));
     }
 }

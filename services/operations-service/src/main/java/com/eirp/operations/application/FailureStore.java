@@ -37,7 +37,14 @@ public interface FailureStore {
 
     Optional<FailureDetail> findDetail(UUID failureId);
 
-    record PendingReplay(Failure failure, String messageId, String contentType, byte[] payload) {}
+    /** Los contextos de traza, que pueden ser nulos, son el de la petición del operador y el del fallo. */
+    record PendingReplay(
+            Failure failure,
+            String messageId,
+            String contentType,
+            byte[] payload,
+            String requestTraceContext,
+            String failureTraceContext) {}
 
     record ReplayEntry(
             int number,
@@ -48,7 +55,8 @@ public interface FailureStore {
             Instant finishedAt,
             String outcome) {}
 
-    record FailureDetail(Failure failure, byte[] payload, List<ReplayEntry> replays) {}
+    /** {@code traceId} es la traza del último fallo; nulo si no se conoce. */
+    record FailureDetail(Failure failure, String traceId, byte[] payload, List<ReplayEntry> replays) {}
 
     /** {@code next} es nulo en la última página. */
     record Page<T>(List<T> items, Long next) {}

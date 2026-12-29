@@ -10,10 +10,12 @@ import com.eirp.operations.application.AuditLog;
 import com.eirp.operations.application.FailureStore;
 import com.eirp.operations.application.ReplayRelay;
 import com.eirp.operations.application.ReplayTracking;
+import com.eirp.testing.RecordedSpans;
 import com.eirp.testing.TestIdentityServer;
 import com.jayway.jsonpath.JsonPath;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import io.opentelemetry.sdk.trace.data.SpanData;
 import java.io.IOException;
 import java.io.UnsupportedEncodingException;
 import java.net.InetAddress;
@@ -41,11 +43,14 @@ import org.springframework.amqp.core.AmqpAdmin;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.core.MessageBuilder;
 import org.springframework.amqp.core.Queue;
+import org.springframework.amqp.rabbit.connection.ConnectionFactory;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.micrometer.tracing.test.autoconfigure.AutoConfigureTracing;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -63,7 +68,9 @@ import org.testcontainers.utility.MountableFile;
 /** Los procesos periódicos están desactivados: cada prueba decide cuándo se publica y cuándo se comprueba. */
 @Tag("integration")
 @AutoConfigureMockMvc
-@SpringBootTest(properties = "eirp.replay.enabled=false")
+@AutoConfigureTracing
+@Import(RecordedSpans.class)
+@SpringBootTest(properties = {"eirp.replay.enabled=false", "TELEMETRY_ENABLED=false"})
 class OperationsIntegrationTest {
 
     private static final String DLQ = "order-events.dlq";
@@ -72,6 +79,8 @@ class OperationsIntegrationTest {
     private static final String OWNER_PASSWORD = "owner1";
 
     static final OracleContainer ORACLE = new OracleContainer("gvenzl/oracle-free:23-slim-faststart")
+            // Con el equipo cargado supera el minuto que se espera por defecto.
+            .withStartupTimeout(java.time.Duration.ofMinutes(3))
             .withEnv(Map.of(
                     "ORDERS_DB_PASSWORD", "orders1",
                     "FULFILLMENT_DB_PASSWORD", "fulfillment1",
@@ -131,6 +140,12 @@ class OperationsIntegrationTest {
 
     @Autowired
     JdbcClient app;
+
+    @Autowired
+    RecordedSpans.Reader spans;
+
+    @Autowired
+    ConnectionFactory connections;
 
     @MockitoSpyBean
     AuditLog audit;
@@ -456,6 +471,61 @@ class OperationsIntegrationTest {
         assertThat(read(get(token, "/actuator/metrics/eirp.failures.open"), "$.measurements[0].value")).isEqualTo("1.0");
         assertThat(Double.parseDouble(read(get(token, "/actuator/metrics/eirp.replays.oldest.age"), "$.measurements[0].value")))
                 .isPositive();
+    }
+
+    @Test
+    void linksAReplayToTheTraceOfTheFailure() {
+        String firstTrace = "4bf92f3577b34da6a3ce929d0e0e4736";
+        String secondTrace = "5bf92f3577b34da6a3ce929d0e0e4736";
+        UUID event = UUID.randomUUID();
+        sendDeadLetterInTrace(event, 0, firstTrace);
+        await().atMost(LIMIT).until(() -> count("failed_event") == 1);
+        String id = read(get(VIEWER, "/api/v1/failures"), "$.items[0].id");
+        assertThat(traceOf(id)).isEqualTo(firstTrace);
+        spans.clear();
+
+        replay(OPERATOR, "retry", id);
+        assertThat(traceOf(id)).as("decidir no cambia la traza del fallo").isEqualTo(firstTrace);
+        relay.publishBatch(10);
+
+        SpanData publish = spans.all().stream()
+                .filter(span -> span.getName().equals("replay publish")).findFirst().orElseThrow();
+        assertThat(publish.getLinks()).extracting(link -> link.getSpanContext().getTraceId()).containsExactly(firstTrace);
+        assertThat(publish.getAttributes().asMap().toString()).contains("eirp.correlation_id=corr-1");
+        assertThat(spans.ofTrace(publish.getTraceId())).extracting(SpanData::getName)
+                .anyMatch(name -> name.contains("/api/v1/failures/replays"));
+        assertThat(rabbit.receive(PROCESSOR_QUEUE, 5_000).getMessageProperties().<String>getHeader("traceparent"))
+                .contains(publish.getTraceId());
+
+        sendDeadLetterInTrace(event, 1, secondTrace);
+        await().atMost(LIMIT).until(() -> stateOf(id).equals("OPEN"));
+        assertThat(traceOf(id)).as("ahora falló en otra traza").isEqualTo(secondTrace);
+    }
+
+    @Test
+    void showsAndReplaysFailuresWithoutAKnownTrace() {
+        sendDeadLetterInTrace(UUID.randomUUID(), 0, null);
+        await().atMost(LIMIT).until(() -> count("failed_event") == 1);
+        String id = read(get(VIEWER, "/api/v1/failures"), "$.items[0].id");
+
+        assertThat(traceOf(id)).isEqualTo("null");
+        replay(OPERATOR, "retry", id);
+        owner.sql("UPDATE replay SET trace_context = NULL").update();
+        assertThat(relay.publishBatch(10).published()).isEqualTo(1);
+    }
+
+    private String traceOf(String id) {
+        return read(get(VIEWER, "/api/v1/failures/" + id), "$.traceId");
+    }
+
+    /** Con una plantilla sin instrumentar: la de la aplicación pondría su propia cabecera. */
+    private void sendDeadLetterInTrace(UUID event, int replay, String traceId) {
+        var message = MessageBuilder.withBody(body(event).getBytes(StandardCharsets.UTF_8))
+                .setHeader("x-eirp-replay", replay);
+        if (traceId != null) {
+            message.setHeader("traceparent", "00-" + traceId + "-00f067aa0ba902b7-01");
+        }
+        new RabbitTemplate(connections).send("", DLQ, message.build());
     }
 
     /** Envía un evento a la DLQ y devuelve el identificador del fallo creado. */

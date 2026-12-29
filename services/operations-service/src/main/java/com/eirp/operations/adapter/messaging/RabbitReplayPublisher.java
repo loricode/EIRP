@@ -1,7 +1,9 @@
 package com.eirp.operations.adapter.messaging;
 
+import com.eirp.operations.adapter.telemetry.Traces;
 import com.eirp.operations.application.FailureStore.PendingReplay;
 import com.eirp.operations.application.ReplayPublisher;
+import io.micrometer.tracing.Span;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -23,30 +25,41 @@ class RabbitReplayPublisher implements ReplayPublisher {
     private static final Duration CONFIRM_TIMEOUT = Duration.ofSeconds(5);
 
     private final RabbitTemplate rabbit;
+    private final Traces traces;
 
-    RabbitReplayPublisher(RabbitTemplate rabbit) {
+    RabbitReplayPublisher(RabbitTemplate rabbit, Traces traces) {
         this.rabbit = rabbit;
+        this.traces = traces;
     }
 
     @Override
     public List<String> publish(List<PendingReplay> replays) {
         List<CorrelationData> sent = new ArrayList<>();
+        List<Span> spans = new ArrayList<>();
         String connectionError = null;
         for (PendingReplay replay : replays) {
             CorrelationData confirmation = new CorrelationData();
+            // Pertenece a la petición del operador y enlaza con la traza en la que falló el evento.
+            Span span = traces.start("replay publish", replay.requestTraceContext(), replay.failureTraceContext());
+            Traces.identify(span, replay.failure().eventId(), replay.failure().correlationId());
             try {
-                rabbit.send("", RabbitTopology.PROCESSOR_QUEUE, toMessage(replay), confirmation);
+                traces.run(span, () -> rabbit.send(
+                        "", RabbitTopology.PROCESSOR_QUEUE, toMessage(replay), confirmation));
                 sent.add(confirmation);
+                spans.add(span);
             } catch (AmqpException e) {
                 // Sin conexión no tiene sentido probar el resto del lote.
                 connectionError = "Broker unavailable: " + e.getMessage();
+                Traces.finish(span, connectionError);
                 break;
             }
         }
         List<String> errors = new ArrayList<>();
         long deadline = System.nanoTime() + CONFIRM_TIMEOUT.toNanos();
-        for (CorrelationData confirmation : sent) {
-            errors.add(awaitConfirmation(confirmation, deadline));
+        for (int i = 0; i < sent.size(); i++) {
+            String error = awaitConfirmation(sent.get(i), deadline);
+            Traces.finish(spans.get(i), error);
+            errors.add(error);
         }
         while (errors.size() < replays.size()) {
             errors.add(connectionError);

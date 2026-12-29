@@ -16,9 +16,14 @@ import com.eirp.processing.domain.EventStatus;
 import com.eirp.processing.domain.OrderAccepted;
 import com.eirp.processing.domain.OrderAccepted.Line;
 import com.eirp.processing.domain.Outcome;
+import com.eirp.testing.RecordedSpans;
 import com.eirp.testing.TestIdentityServer;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.opentelemetry.api.trace.StatusCode;
+import io.opentelemetry.sdk.trace.data.SpanData;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -34,11 +39,14 @@ import org.mockito.ArgumentMatcher;
 import org.springframework.amqp.core.AmqpAdmin;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.core.MessageBuilder;
+import org.springframework.amqp.rabbit.connection.ConnectionFactory;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.micrometer.tracing.test.autoconfigure.AutoConfigureTracing;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
 import org.springframework.dao.QueryTimeoutException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -51,14 +59,18 @@ import org.testcontainers.rabbitmq.RabbitMQContainer;
 
 @Tag("integration")
 @AutoConfigureMockMvc
-@SpringBootTest(properties = {"eirp.retry.delays=300ms,600ms,900ms", "spring.flyway.locations=classpath:db/migration"})
+@AutoConfigureTracing
+@Import(RecordedSpans.class)
+@SpringBootTest(properties = {"TELEMETRY_ENABLED=false", "eirp.retry.delays=300ms,600ms,900ms", "spring.flyway.locations=classpath:db/migration"})
 class EventProcessorIntegrationTest {
 
     private static final String DLQ = "order-events.dlq";
     private static final Duration LIMIT = Duration.ofSeconds(20);
 
     @ServiceConnection
-    static final OracleContainer ORACLE = new OracleContainer("gvenzl/oracle-free:23-slim-faststart");
+    static final OracleContainer ORACLE = new OracleContainer("gvenzl/oracle-free:23-slim-faststart")
+            // Con el equipo cargado supera el minuto que se espera por defecto.
+            .withStartupTimeout(java.time.Duration.ofMinutes(3));
 
     @ServiceConnection
     static final RabbitMQContainer RABBIT = new RabbitMQContainer("rabbitmq:4.4.2-management-alpine");
@@ -91,6 +103,15 @@ class EventProcessorIntegrationTest {
 
     @Autowired
     MockMvcTester http;
+
+    @Autowired
+    RecordedSpans.Reader spans;
+
+    @Autowired
+    MeterRegistry metrics;
+
+    @Autowired
+    ConnectionFactory connections;
 
     @MockitoSpyBean
     ReservationLedger ledger;
@@ -344,6 +365,67 @@ class EventProcessorIntegrationTest {
         assertThat(available("A")).isEqualTo(8);
     }
 
+    @Test
+    void keepsEveryAttemptInTheTraceOfTheMessage() {
+        OrderAccepted event = event(new Line("A", 1));
+        doThrow(new QueryTimeoutException("simulated")).doCallRealMethod()
+                .when(ledger).reserveOnce(argThat(isSame(event)));
+        String traceId = "4bf92f3577b34da6a3ce929d0e0e4736";
+
+        publishWithHeader(event, "00-" + traceId + "-00f067aa0ba902b7-01");
+        awaitStatus(event, EventStatus.PROCESSED);
+
+        await().atMost(LIMIT).untilAsserted(() -> {
+            List<SpanData> attempts = spans.ofTrace(traceId).stream()
+                    .filter(span -> span.getAttributes().asMap().toString().contains("eirp.attempt"))
+                    .toList();
+            assertThat(attempts).extracting(span -> span.getStatus().getStatusCode())
+                    .containsExactly(StatusCode.ERROR, StatusCode.UNSET);
+            assertThat(attempts).allSatisfy(span -> assertThat(span.getAttributes().asMap().toString())
+                    .contains("eirp.event_id=" + event.eventId(), "eirp.correlation_id=corr-1"));
+            assertThat(spans.ofTrace(traceId)).as("consultas a Oracle").anySatisfy(span ->
+                    assertThat(span.getAttributes().asMap().toString()).containsIgnoringCase("UPDATE inventory"));
+        });
+        assertThat(spans.ofTrace(traceId).toString()).doesNotContain("CUST-1");
+    }
+
+    @Test
+    void processesEventsWithoutAUsableTrace() {
+        for (String context : new String[] {null, "garbage"}) {
+            OrderAccepted event = event(new Line("A", 1));
+            publishWithHeader(event, context);
+            assertThat(awaitStatus(event, EventStatus.PROCESSED).attempts()).isEqualTo(1);
+        }
+    }
+
+    @Test
+    void measuresACompletedOrderOnce() {
+        long before = completed();
+        OrderAccepted event = event(new Line("A", 1));
+
+        publish(event);
+        awaitStatus(event, EventStatus.PROCESSED);
+        ledger.reserveOnce(event);
+
+        assertThat(completed() - before).isEqualTo(1);
+        assertThat(metrics.get("eirp.order.completion").tag("outcome", "PROCESSED").timer().max(java.util.concurrent.TimeUnit.SECONDS))
+                .as("incluye la espera desde occurredAt").isPositive();
+    }
+
+    private long completed() {
+        return metrics.find("eirp.order.completion").timers().stream().mapToLong(timer -> timer.count()).sum();
+    }
+
+    /** Con una plantilla sin instrumentar: la de la aplicación pondría su propia cabecera. */
+    private void publishWithHeader(OrderAccepted event, String traceparent) {
+        var message = MessageBuilder.withBody(json(event, 1).getBytes(StandardCharsets.UTF_8))
+                .setMessageId(event.eventId().toString());
+        if (traceparent != null) {
+            message.setHeader("traceparent", traceparent);
+        }
+        new RabbitTemplate(connections).send("orders.events", "order.accepted.v1", message.build());
+    }
+
     private boolean returnToQueue(String queue) {
         return await().atMost(LIMIT).until(() -> rabbit.execute(channel -> {
             var message = channel.basicGet(queue, false);
@@ -405,7 +487,7 @@ class EventProcessorIntegrationTest {
     }
 
     private static OrderAccepted event(Line... lines) {
-        return new OrderAccepted(UUID.randomUUID(), "corr-1", UUID.randomUUID(), List.of(lines));
+        return new OrderAccepted(UUID.randomUUID(), "corr-1", Instant.parse("2026-12-29T10:00:00Z"), UUID.randomUUID(), List.of(lines));
     }
 
     private static String json(OrderAccepted event, int version) {

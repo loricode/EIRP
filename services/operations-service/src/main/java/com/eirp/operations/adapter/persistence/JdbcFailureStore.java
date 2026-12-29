@@ -1,5 +1,6 @@
 package com.eirp.operations.adapter.persistence;
 
+import com.eirp.operations.adapter.telemetry.Traces;
 import com.eirp.operations.application.FailureStore;
 import com.eirp.operations.application.Operator;
 import com.eirp.operations.domain.DeadLetter;
@@ -29,10 +30,12 @@ class JdbcFailureStore implements FailureStore {
 
     private final JdbcClient jdbc;
     private final Clock clock;
+    private final Traces traces;
 
-    JdbcFailureStore(JdbcClient jdbc, Clock clock) {
+    JdbcFailureStore(JdbcClient jdbc, Clock clock, Traces traces) {
         this.jdbc = jdbc;
         this.clock = clock;
+        this.traces = traces;
     }
 
     @Override
@@ -40,9 +43,10 @@ class JdbcFailureStore implements FailureStore {
         try {
             jdbc.sql("""
                     INSERT INTO failed_event (failure_id, event_key, event_id, message_id, correlation_id,
-                        content_type, payload, state, replay_number, attempts, reason, failed_at, updated_at)
+                        content_type, payload, state, replay_number, attempts, reason, failed_at, updated_at,
+                        trace_context)
                     VALUES (:id, :key, :eventId, :messageId, :correlationId,
-                        :contentType, :payload, :state, :replay, :attempts, :reason, :now, :now)
+                        :contentType, :payload, :state, :replay, :attempts, :reason, :now, :now, :traceContext)
                     """)
                     .param("id", failure.id().toString())
                     .param("key", message.key())
@@ -56,6 +60,7 @@ class JdbcFailureStore implements FailureStore {
                     .param("attempts", failure.attempts())
                     .param("reason", failure.reason())
                     .param("now", utc(failure.failedAt()))
+                    .param("traceContext", traces.receivedContext(), Types.VARCHAR)
                     .update();
             return true;
         } catch (DuplicateKeyException e) {
@@ -81,9 +86,12 @@ class JdbcFailureStore implements FailureStore {
 
     @Override
     public void update(Failure failure) {
+        // Solo vuelve a OPEN cuando llega un fallo nuevo: es el único cambio que trae otra traza.
+        boolean failedAgain = failure.state() == FailureState.OPEN;
         jdbc.sql("""
                 UPDATE failed_event SET state = :state, replay_number = :replay, attempts = :attempts,
-                    reason = :reason, outcome = :outcome, updated_at = :updatedAt, checked_at = NULL
+                    reason = :reason, outcome = :outcome, updated_at = :updatedAt, checked_at = NULL,
+                    trace_context = CASE WHEN :failedAgain = 1 THEN :traceContext ELSE trace_context END
                 WHERE failure_id = :id
                 """)
                 .param("state", failure.state().name())
@@ -92,6 +100,8 @@ class JdbcFailureStore implements FailureStore {
                 .param("reason", failure.reason())
                 .param("outcome", failure.outcome(), Types.VARCHAR)
                 .param("updatedAt", utc(failure.updatedAt()))
+                .param("failedAgain", failedAgain ? 1 : 0)
+                .param("traceContext", failedAgain ? traces.receivedContext() : null, Types.VARCHAR)
                 .param("id", failure.id().toString())
                 .update();
     }
@@ -99,14 +109,15 @@ class JdbcFailureStore implements FailureStore {
     @Override
     public void addReplay(Failure failure, Operator operator, String reason) {
         jdbc.sql("""
-                INSERT INTO replay (failure_id, replay_number, requested_by, reason, requested_at)
-                VALUES (:id, :replay, :requestedBy, :reason, :now)
+                INSERT INTO replay (failure_id, replay_number, requested_by, reason, requested_at, trace_context)
+                VALUES (:id, :replay, :requestedBy, :reason, :now, :traceContext)
                 """)
                 .param("id", failure.id().toString())
                 .param("replay", failure.replay())
                 .param("requestedBy", operator.name())
                 .param("reason", reason)
                 .param("now", utc(failure.updatedAt()))
+                .param("traceContext", traces.currentContext(), Types.VARCHAR)
                 .update();
     }
 
@@ -135,7 +146,10 @@ class JdbcFailureStore implements FailureStore {
     @Override
     public List<PendingReplay> lockPendingReplays(int limit) {
         // Las filas se bloquean al leerlas: limitar la lectura limita también los bloqueos.
-        return jdbc.sql("SELECT " + COLUMNS + ", message_id, content_type, payload FROM failed_event"
+        return jdbc.sql("SELECT " + COLUMNS + ", message_id, content_type, payload, trace_context,"
+                        + " (SELECT r.trace_context FROM replay r WHERE r.failure_id = failed_event.failure_id"
+                        + " AND r.replay_number = failed_event.replay_number) AS request_trace_context"
+                        + " FROM failed_event"
                         + " WHERE state = 'REPLAY_REQUESTED' ORDER BY updated_at FOR UPDATE SKIP LOCKED")
                 .withMaxRows(limit)
                 .withFetchSize(limit)
@@ -143,7 +157,9 @@ class JdbcFailureStore implements FailureStore {
                         toFailure(rs, row),
                         rs.getString("message_id"),
                         rs.getString("content_type"),
-                        rs.getBytes("payload")))
+                        rs.getBytes("payload"),
+                        rs.getString("request_trace_context"),
+                        rs.getString("trace_context")))
                 .list();
     }
 
@@ -194,9 +210,13 @@ class JdbcFailureStore implements FailureStore {
                         instant(rs, "finished_at"),
                         rs.getString("outcome")))
                 .list();
-        return jdbc.sql("SELECT " + COLUMNS + ", payload FROM failed_event WHERE failure_id = :id")
+        return jdbc.sql("SELECT " + COLUMNS + ", payload, trace_context FROM failed_event WHERE failure_id = :id")
                 .param("id", failureId.toString())
-                .query((rs, row) -> new FailureDetail(toFailure(rs, row), rs.getBytes("payload"), replays))
+                .query((rs, row) -> new FailureDetail(
+                        toFailure(rs, row),
+                        Traces.traceId(rs.getString("trace_context")),
+                        rs.getBytes("payload"),
+                        replays))
                 .optional();
     }
 

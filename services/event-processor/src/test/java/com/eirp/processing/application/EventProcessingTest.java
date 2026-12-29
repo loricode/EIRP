@@ -24,7 +24,7 @@ class EventProcessingTest {
 
     private static final Instant NOW = Instant.parse("2026-12-29T10:00:00Z");
     private static final OrderAccepted EVENT =
-            new OrderAccepted(UUID.randomUUID(), "corr", UUID.randomUUID(), List.of(new Line("A", 1)));
+            new OrderAccepted(UUID.randomUUID(), "corr", NOW, UUID.randomUUID(), List.of(new Line("A", 1)));
 
     private final List<Transition> recorded = new ArrayList<>();
     private boolean storeAvailable = true;

@@ -87,11 +87,13 @@ class FailureController {
     record DiscardRequest(String reason) {}
 
     /** {@code payload} es legible; {@code payloadBase64} conserva cada byte. Ambos son solo para operadores. */
-    record DetailView(Failure failure, String payload, byte[] payloadBase64, List<ReplayEntry> replays) {
+    record DetailView(
+            Failure failure, String traceId, String payload, byte[] payloadBase64, List<ReplayEntry> replays) {
 
         static DetailView from(FailureDetail detail, boolean operator) {
             return new DetailView(
                     detail.failure(),
+                    detail.traceId(),
                     operator ? new String(detail.payload(), StandardCharsets.UTF_8) : null,
                     operator ? detail.payload() : null,
                     detail.replays());

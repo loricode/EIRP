@@ -1,5 +1,6 @@
 package com.eirp.orders.adapter.web;
 
+import com.eirp.orders.adapter.telemetry.Traces;
 import com.eirp.orders.application.OrderRegistration;
 import com.eirp.orders.application.OrderRepository;
 import com.eirp.orders.application.RegisteredOrder;
@@ -36,10 +37,12 @@ class OrderController {
 
     private final OrderRegistration registration;
     private final OrderRepository orders;
+    private final Traces traces;
 
-    OrderController(OrderRegistration registration, OrderRepository orders) {
+    OrderController(OrderRegistration registration, OrderRepository orders, Traces traces) {
         this.registration = registration;
         this.orders = orders;
+        this.traces = traces;
     }
 
     @PostMapping
@@ -54,6 +57,7 @@ class OrderController {
         }
         RegisteredOrder order = registration.register(
                 draft, clientOf(token), idempotencyKey, correlationOrNew(correlationId));
+        traces.identifyCurrent(order.eventId(), order.correlationId());
         return ResponseEntity.accepted()
                 .location(URI.create("/api/v1/orders/" + order.orderId()))
                 .header(CORRELATION_HEADER, order.correlationId())

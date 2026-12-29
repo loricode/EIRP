@@ -55,6 +55,8 @@ public class EventProcessing {
 
     /** Aparta un mensaje sin procesarlo. {@code eventId} es nulo si no pudo leerse. */
     public Decision reject(UUID eventId, String correlationId, Delivery delivery, String reason) {
+        // Los motivos nombran campos y reglas, nunca valores: el contenido no debe llegar a los logs.
+        log.warn("Event {} set aside without processing it: {}", eventId, reason);
         Decision deadLetter = new Decision.DeadLetter(delivery.attempt(), reason);
         return eventId == null
                 ? deadLetter

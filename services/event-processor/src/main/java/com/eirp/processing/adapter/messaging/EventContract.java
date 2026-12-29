@@ -9,6 +9,8 @@ import com.networknt.schema.SpecificationVersion;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -55,8 +57,19 @@ class EventContract {
         return new OrderAccepted(
                 eventId(event),
                 correlationId(event),
+                occurredAt(event),
                 UUID.fromString(event.path("data").path("orderId").asString()),
                 lines);
+    }
+
+    /** El esquema comprueba el formato, pero admite fechas que no existen, como el 30 de febrero. */
+    private static Instant occurredAt(JsonNode event) throws ViolationException {
+        try {
+            return Instant.parse(event.path("occurredAt").asString());
+        } catch (DateTimeParseException e) {
+            throw new ViolationException(
+                    eventId(event), correlationId(event), "Contract violation: occurredAt is not a real date");
+        }
     }
 
     private static UUID eventId(JsonNode event) {
