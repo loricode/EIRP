@@ -1,0 +1,27 @@
+schema: spec-driven
+
+context: |
+  EIRP (Enterprise Integration & Resilience Platform): plataforma para observar, diagnosticar
+  y recuperar flujos entre servicios distribuidos. Es un proyecto de portafolio y a la vez un
+  curso: el autor debe poder defender cada decisión en una entrevista técnica.
+  Idioma: documentación en español; código, API, eventos y nombres de archivos de código en inglés.
+  Backend: Java 21, Spring Boot 4.2.x, Spring Cloud 2026.0.x, Gradle (Kotlin DSL) con wrapper.
+  Otros: Python 3.12 (anomalías), Node.js 24 (notificaciones), Angular 22 (consola).
+  Datos y mensajería: Oracle Free 23, DynamoDB Local, RabbitMQ 4.4.
+  Entorno: Windows 11, 16 GB de RAM, unos 7,6 GB para Docker. Todo debe caber ahí.
+  Local primero con Docker Compose, luego kind; AWS solo con autorización expresa por su coste.
+  No usar LocalStack: exige cuenta y token.
+  Arquitectura hexagonal dentro de cada servicio; el dominio no depende de Spring.
+  Los servicios no comparten tablas ni librerías de dominio, solo contratos en contracts/.
+  La hoja de ruta está en docs/hoja-de-ruta.md y la arquitectura en docs/arquitectura.md.
+
+rules:
+  proposal:
+    - Indicar qué queda fuera de alcance
+  specs:
+    - Escribir en español, conservando SHALL/MUST y las palabras WHEN/THEN/AND
+    - Incluir escenarios de fallo, no solo el caso correcto
+  design:
+    - Explicar qué ocurre si el proceso cae entre dos escrituras a sistemas distintos
+  tasks:
+    - Cada etapa termina con pruebas de fallo y una guía en docs/etapas/

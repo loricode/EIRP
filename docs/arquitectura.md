@@ -1,0 +1,90 @@
+# Arquitectura de EIRP
+
+EIRP observa, diagnostica y recupera flujos entre servicios distribuidos. Para demostrarlo incluye un flujo de negocio simulado (recepción de órdenes y reserva de inventario) sobre el que se provocan fallos reales.
+
+El sistema tiene dos partes:
+
+- **Flujo observado**: los servicios de órdenes. Representan los sistemas de una empresa.
+- **Plataforma**: lo que detecta los fallos, los convierte en incidentes y permite recuperarse.
+
+## Vista general
+
+```mermaid
+flowchart LR
+  C[Cliente] --> G[API Gateway]
+  U[Operador] --> W[Consola Angular]
+  W --> G
+
+  subgraph Flujo observado
+    O[order-service]
+    Q[[RabbitMQ]]
+    P[event-processor]
+  end
+
+  subgraph Plataforma
+    S[operations-service]
+    A[anomaly-service]
+    N[notification-service]
+    T[(Métricas, trazas y logs)]
+  end
+
+  G --> O
+  G --> S
+  O --> Q --> P
+  Q -- DLQ --> S
+  S -- reproceso autorizado --> Q
+  O -. OpenTelemetry .-> T
+  P -. OpenTelemetry .-> T
+  T --> A --> S
+  S --> N --> W
+  O --> DB[(Oracle)]
+  P --> DB
+  S --> DB
+  P --> D[(DynamoDB)]
+```
+
+## Componentes
+
+| Componente | Tecnología | Responsabilidad | Etapa |
+| --- | --- | --- | --- |
+| `order-service` | Java, Spring Boot | Recibir órdenes y publicar sus eventos | 1 |
+| `event-processor` | Java, Spring Boot | Procesar eventos, reintentar y apartar fallos | 1 |
+| `operations-service` | Java, Spring Boot | DLQ, reproceso, auditoría, incidentes y catálogo de servicios | 2 |
+| Observabilidad | OpenTelemetry, Grafana | Métricas, trazas y logs | 3 |
+| `api-gateway` | Spring Cloud Gateway | Entrada única, seguridad y límites de tráfico | 4 |
+| `config-server` | Spring Cloud Config | Configuración centralizada | 4 |
+| `web-console` | Angular | Consola del operador | 6 |
+| `notification-service` | Node.js | Avisos en tiempo real a la consola | 6 |
+| `anomaly-service` | Python | Detección estadística de anomalías | 7 |
+
+## Dónde vive cada dato
+
+| Dato | Almacén | Motivo |
+| --- | --- | --- |
+| Órdenes, inventario y auditoría | Oracle | Requieren transacciones y consultas relacionales |
+| Eventos ya procesados | Oracle | Deben confirmarse junto con su efecto sobre el inventario |
+| Estado e historial de eventos | DynamoDB | Acceso por clave y muchas escrituras; puede reconstruirse |
+
+## Cambios respecto a la propuesta inicial
+
+1. **Un `operations-service` en lugar de Monitoring, Incident y Recovery por separado.** Comparten datos y usuarios, y separarlos añadiría llamadas de red y memoria sin una razón de negocio. Internamente se divide en módulos, de modo que se pueda extraer uno si hiciera falta.
+2. **Sin Eureka.** Docker Compose y Kubernetes ya resuelven los servicios por nombre. El módulo de registro se mantiene como catálogo: servicios, versiones, dependencias y salud.
+3. **Sin LocalStack.** Desde marzo de 2026 exige cuenta y token. DynamoDB Local cubre lo necesario.
+4. **Artifactory no se ejecuta de forma permanente.** Se practica en la etapa 9, sin el resto del entorno en marcha.
+5. **Swift es opcional.** Compilar una aplicación iOS requiere macOS con Xcode, y el equipo de desarrollo usa Windows.
+
+## Límite de memoria
+
+Docker dispone de unos 7,6 GB. Valores medidos en reposo el 29-12-2026:
+
+| Contenedor | Memoria |
+| --- | --- |
+| Oracle Free 23 | 1,9 GB |
+| RabbitMQ 4.4 | 0,1 GB |
+| DynamoDB Local | 0,1 GB |
+
+Quedan unos 5,5 GB para los servicios y la observabilidad. El entorno se divide en perfiles de Compose para arrancar solo lo que necesita cada etapa. Los contenedores de otros proyectos deben estar detenidos.
+
+## Decisiones detalladas
+
+Las decisiones de cada etapa, con sus alternativas, están en el `design.md` de su cambio dentro de `openspec/changes/`. La primera es [order-event-backbone](../openspec/changes/order-event-backbone/design.md).

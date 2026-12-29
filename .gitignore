@@ -1,0 +1,20 @@
+# Gradle y Java
+.gradle/
+build/
+*.class
+hs_err_pid*
+
+# IDE
+.idea/
+*.iml
+.vscode/
+bin/
+
+# Configuración local y secretos
+.env
+.claude/settings.local.json
+
+# Otros
+node_modules/
+__pycache__/
+*.log
