@@ -71,12 +71,14 @@ class DynamoEventStatusStore implements EventStatusStore {
 
     private void putHistory(Transition t) {
         // Un estado definitivo ocurre una sola vez, sea cual sea el intento que lo vuelva a comunicar.
-        String item = t.status().terminal() ? "H#" + t.status() : "H#%03d#%s".formatted(t.attempt(), t.status());
+        String item = t.status().terminal() ? "H#" + t.status()
+                : "H#%03d#%03d#%s".formatted(t.delivery().replay(), t.delivery().attempt(), t.status());
         Map<String, AttributeValue> values = new HashMap<>();
         values.put("eventId", text(t.eventId().toString()));
         values.put("item", text(item));
         values.put("status", text(t.status().name()));
-        values.put("attempt", number(t.attempt()));
+        values.put("replay", number(t.delivery().replay()));
+        values.put("attempt", number(t.delivery().attempt()));
         values.put("occurredAt", text(t.occurredAt().toString()));
         if (t.reason() != null) {
             values.put("reason", text(t.reason()));
@@ -89,16 +91,18 @@ class DynamoEventStatusStore implements EventStatusStore {
     private void updateSummary(Transition t) {
         Map<String, AttributeValue> values = new HashMap<>();
         values.put(":status", text(t.status().name()));
-        values.put(":attempts", number(t.attempt()));
+        values.put(":replays", number(t.delivery().replay()));
+        values.put(":attempts", number(t.delivery().attempt()));
         values.put(":correlationId", text(t.correlationId()));
         values.put(":processed", text(EventStatus.PROCESSED.name()));
         values.put(":rejected", text(EventStatus.REJECTED.name()));
         // Nada reemplaza a un estado definitivo, ni un intento antiguo a uno posterior.
         String condition = "attribute_not_exists(eventId) OR (NOT #status IN (:processed, :rejected)"
-                + (t.status().terminal() ? ")" : " AND attempts <= :attempts)");
+                + (t.status().terminal() ? ")" : " AND (replays < :replays OR (replays = :replays AND attempts <= :attempts)))");
         ignoringFailedCondition(() -> dynamo.updateItem(update -> update.tableName(properties.table())
                 .key(Map.of("eventId", text(t.eventId().toString()), "item", text(SUMMARY)))
-                .updateExpression("SET #status = :status, attempts = :attempts, correlationId = :correlationId")
+                .updateExpression("SET #status = :status, replays = :replays, attempts = :attempts, "
+                        + "correlationId = :correlationId")
                 .conditionExpression(condition)
                 .expressionAttributeNames(Map.of("#status", "status"))
                 .expressionAttributeValues(values)));
@@ -121,6 +125,7 @@ class DynamoEventStatusStore implements EventStatusStore {
                 .filter(item -> !SUMMARY.equals(item.get("item").s()))
                 .map(item -> new HistoryEntry(
                         EventStatus.valueOf(item.get("status").s()),
+                        Integer.parseInt(item.get("replay").n()),
                         Integer.parseInt(item.get("attempt").n()),
                         item.containsKey("reason") ? item.get("reason").s() : null,
                         Instant.parse(item.get("occurredAt").s())))
@@ -133,6 +138,7 @@ class DynamoEventStatusStore implements EventStatusStore {
                         eventId,
                         summary.get("correlationId").s(),
                         EventStatus.valueOf(summary.get("status").s()),
+                        Integer.parseInt(summary.get("replays").n()),
                         Integer.parseInt(summary.get("attempts").n()),
                         history));
     }

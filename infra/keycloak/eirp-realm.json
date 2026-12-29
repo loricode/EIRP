@@ -1,0 +1,241 @@
+{
+  "realm": "eirp",
+  "enabled": true,
+  "sslRequired": "external",
+  "accessTokenLifespan": 300,
+  "bruteForceProtected": true,
+  "roles": {
+    "realm": [
+      {
+        "name": "orders:write"
+      },
+      {
+        "name": "events:read"
+      },
+      {
+        "name": "failures:read"
+      },
+      {
+        "name": "failures:operate"
+      },
+      {
+        "name": "audit:read"
+      },
+      {
+        "name": "metrics:read"
+      }
+    ]
+  },
+  "clientScopes": [
+    {
+      "name": "eirp-api",
+      "description": "Datos que las API de EIRP necesitan en el token",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "subject",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-sub-mapper",
+          "config": {
+            "access.token.claim": "true"
+          }
+        },
+        {
+          "name": "audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "eirp-api",
+            "access.token.claim": "true"
+          }
+        },
+        {
+          "name": "username",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "username",
+            "claim.name": "preferred_username",
+            "jsonType.label": "String",
+            "access.token.claim": "true"
+          }
+        },
+        {
+          "name": "permissions",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-realm-role-mapper",
+          "config": {
+            "claim.name": "permissions",
+            "jsonType.label": "String",
+            "multivalued": "true",
+            "access.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "demo-store",
+      "description": "Sistema que registra ordenes",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "${DEMO_CLIENT_SECRET}",
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "defaultClientScopes": [
+        "eirp-api"
+      ],
+      "optionalClientScopes": []
+    },
+    {
+      "clientId": "demo-marketplace",
+      "description": "Otro sistema que registra ordenes",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "${DEMO_CLIENT_SECRET}",
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "defaultClientScopes": [
+        "eirp-api"
+      ],
+      "optionalClientScopes": []
+    },
+    {
+      "clientId": "metrics-reader",
+      "description": "Lectura de metricas",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "${DEMO_CLIENT_SECRET}",
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "defaultClientScopes": [
+        "eirp-api"
+      ],
+      "optionalClientScopes": []
+    },
+    {
+      "clientId": "operations-service",
+      "description": "Consulta el resultado de los reprocesos",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "${OPERATIONS_CLIENT_SECRET}",
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "defaultClientScopes": [
+        "eirp-api"
+      ],
+      "optionalClientScopes": []
+    },
+    {
+      "clientId": "eirp-cli",
+      "description": "Solo entorno local: tokens de usuario desde la terminal. Se elimina en la etapa 6",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "defaultClientScopes": [
+        "eirp-api"
+      ],
+      "optionalClientScopes": []
+    }
+  ],
+  "users": [
+    {
+      "username": "operator",
+      "enabled": true,
+      "emailVerified": true,
+      "email": "operator@eirp.example",
+      "firstName": "Olga",
+      "lastName": "Demo",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${DEMO_USER_PASSWORD}",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "failures:read",
+        "failures:operate",
+        "events:read"
+      ]
+    },
+    {
+      "username": "viewer",
+      "enabled": true,
+      "emailVerified": true,
+      "email": "viewer@eirp.example",
+      "firstName": "Victor",
+      "lastName": "Demo",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${DEMO_USER_PASSWORD}",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "failures:read",
+        "events:read"
+      ]
+    },
+    {
+      "username": "auditor",
+      "enabled": true,
+      "emailVerified": true,
+      "email": "auditor@eirp.example",
+      "firstName": "Ada",
+      "lastName": "Demo",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${DEMO_USER_PASSWORD}",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "audit:read"
+      ]
+    },
+    {
+      "username": "service-account-demo-store",
+      "enabled": true,
+      "serviceAccountClientId": "demo-store",
+      "realmRoles": [
+        "orders:write"
+      ]
+    },
+    {
+      "username": "service-account-demo-marketplace",
+      "enabled": true,
+      "serviceAccountClientId": "demo-marketplace",
+      "realmRoles": [
+        "orders:write"
+      ]
+    },
+    {
+      "username": "service-account-metrics-reader",
+      "enabled": true,
+      "serviceAccountClientId": "metrics-reader",
+      "realmRoles": [
+        "metrics:read"
+      ]
+    },
+    {
+      "username": "service-account-operations-service",
+      "enabled": true,
+      "serviceAccountClientId": "operations-service",
+      "realmRoles": [
+        "events:read"
+      ]
+    }
+  ]
+}

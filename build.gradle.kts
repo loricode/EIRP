@@ -27,6 +27,7 @@ subprojects {
         "implementation"("org.springframework.boot:spring-boot-starter-flyway")
         "implementation"("org.springframework.boot:spring-boot-starter-rabbitmq")
         "implementation"("org.springframework.boot:spring-boot-starter-actuator")
+        "implementation"("org.springframework.boot:spring-boot-starter-security-oauth2-resource-server")
         "runtimeOnly"("org.flywaydb:flyway-database-oracle")
         "runtimeOnly"("com.oracle.database.jdbc:ojdbc17")
         "runtimeOnly"("io.micrometer:micrometer-registry-prometheus")
@@ -56,6 +57,9 @@ subprojects {
     tasks.named<ProcessResources>("processTestResources") {
         from(rootProject.file("contracts/examples")) { into("contracts/examples") }
     }
+
+    // Apoyo común a las pruebas (emisor de tokens). No llega al código de producción.
+    extensions.getByType<SourceSetContainer>()["test"].java.srcDir(rootProject.file("testing/java"))
 
     // unitTest no necesita Docker; test ejecuta todo.
     val testSourceSet = extensions.getByType<SourceSetContainer>()["test"]

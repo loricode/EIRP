@@ -27,17 +27,18 @@ class JdbcOrderRepository implements OrderRepository {
     }
 
     @Override
-    public void save(Order order, String idempotencyKey, String fingerprint) {
+    public void save(Order order, String clientId, String idempotencyKey, String fingerprint) {
         try {
             jdbc.sql("""
                     INSERT INTO orders (order_id, event_id, customer_id, correlation_id,
-                                        idempotency_key, request_fingerprint, accepted_at)
-                    VALUES (:id, :eventId, :customerId, :correlationId, :key, :fingerprint, :acceptedAt)
+                                        client_id, idempotency_key, request_fingerprint, accepted_at)
+                    VALUES (:id, :eventId, :customerId, :correlationId, :clientId, :key, :fingerprint, :acceptedAt)
                     """)
                     .param("id", order.id().toString())
                     .param("eventId", order.eventId().toString())
                     .param("customerId", order.customerId())
                     .param("correlationId", order.correlationId())
+                    .param("clientId", clientId)
                     .param("key", idempotencyKey)
                     .param("fingerprint", fingerprint)
                     .param("acceptedAt", LocalDateTime.ofInstant(order.acceptedAt(), ZoneOffset.UTC))
@@ -55,13 +56,15 @@ class JdbcOrderRepository implements OrderRepository {
     }
 
     @Override
-    public Optional<Order> findById(UUID orderId) {
+    public Optional<Order> findById(UUID orderId, String clientId) {
         // Fuera del mapeo: dentro usaría una segunda conexión mientras retiene la primera.
         List<OrderLine> lines = findLines(orderId);
         return jdbc.sql("""
-                SELECT event_id, customer_id, correlation_id, accepted_at FROM orders WHERE order_id = :id
+                SELECT event_id, customer_id, correlation_id, accepted_at
+                FROM orders WHERE order_id = :id AND client_id = :clientId
                 """)
                 .param("id", orderId.toString())
+                .param("clientId", clientId)
                 .query((rs, row) -> new Order(
                         orderId,
                         UUID.fromString(rs.getString("event_id")),
@@ -73,11 +76,12 @@ class JdbcOrderRepository implements OrderRepository {
     }
 
     @Override
-    public Optional<StoredRequest> findRequest(String idempotencyKey) {
+    public Optional<StoredRequest> findRequest(String clientId, String idempotencyKey) {
         return jdbc.sql("""
                 SELECT order_id, event_id, correlation_id, request_fingerprint
-                FROM orders WHERE idempotency_key = :key
+                FROM orders WHERE client_id = :clientId AND idempotency_key = :key
                 """)
+                .param("clientId", clientId)
                 .param("key", idempotencyKey)
                 .query((rs, row) -> new StoredRequest(
                         rs.getString("request_fingerprint"),

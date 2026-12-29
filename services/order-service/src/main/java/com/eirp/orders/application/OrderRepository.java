@@ -6,12 +6,12 @@ import java.util.UUID;
 
 public interface OrderRepository {
 
-    /** @throws IdempotencyKeyTakenException si la clave ya pertenece a otra orden */
-    void save(Order order, String idempotencyKey, String fingerprint);
+    /** @throws IdempotencyKeyTakenException si el cliente ya usó la clave en otra orden */
+    void save(Order order, String clientId, String idempotencyKey, String fingerprint);
 
-    Optional<Order> findById(UUID orderId);
+    Optional<Order> findById(UUID orderId, String clientId);
 
-    Optional<StoredRequest> findRequest(String idempotencyKey);
+    Optional<StoredRequest> findRequest(String clientId, String idempotencyKey);
 
     record StoredRequest(String fingerprint, RegisteredOrder order) {}
 

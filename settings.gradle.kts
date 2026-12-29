@@ -7,4 +7,4 @@ dependencyResolutionManagement {
     }
 }
 
-include("services:order-service", "services:event-processor")
+include("services:order-service", "services:event-processor", "services:operations-service")

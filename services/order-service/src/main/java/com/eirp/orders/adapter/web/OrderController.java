@@ -14,6 +14,9 @@ import java.util.List;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -41,6 +44,7 @@ class OrderController {
 
     @PostMapping
     ResponseEntity<Accepted> register(
+            @AuthenticationPrincipal Jwt token,
             @RequestHeader(name = IDEMPOTENCY_HEADER, required = false) String idempotencyKey,
             @RequestHeader(name = CORRELATION_HEADER, required = false) String correlationId,
             @RequestBody OrderDraft draft) {
@@ -48,7 +52,8 @@ class OrderController {
             throw new InvalidOrderException(List.of(new Violation(
                     IDEMPOTENCY_HEADER, "header must have between 1 and " + MAX_KEY_LENGTH + " characters")));
         }
-        RegisteredOrder order = registration.register(draft, idempotencyKey, correlationOrNew(correlationId));
+        RegisteredOrder order = registration.register(
+                draft, clientOf(token), idempotencyKey, correlationOrNew(correlationId));
         return ResponseEntity.accepted()
                 .location(URI.create("/api/v1/orders/" + order.orderId()))
                 .header(CORRELATION_HEADER, order.correlationId())
@@ -56,8 +61,17 @@ class OrderController {
     }
 
     @GetMapping("/{orderId}")
-    ResponseEntity<OrderView> find(@PathVariable UUID orderId) {
-        return ResponseEntity.of(orders.findById(orderId).map(OrderView::from));
+    ResponseEntity<OrderView> find(@AuthenticationPrincipal Jwt token, @PathVariable UUID orderId) {
+        return ResponseEntity.of(orders.findById(orderId, clientOf(token)).map(OrderView::from));
+    }
+
+    /** Sistema para el que se emitió el token. */
+    private static String clientOf(Jwt token) {
+        String client = token.getClaimAsString("azp");
+        if (client == null || client.isBlank()) {
+            throw new AccessDeniedException("The token does not identify a client");
+        }
+        return client;
     }
 
     private static String correlationOrNew(String value) {

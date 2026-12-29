@@ -41,6 +41,11 @@ management:
         enabled: true
 
 eirp:
+  security:
+    # El emisor es la dirección pública de Keycloak; las claves pueden leerse por la interna.
+    issuer: ${TOKEN_ISSUER:http://localhost:8180/realms/eirp}
+    jwks-uri: ${TOKEN_JWKS_URI:${eirp.security.issuer}/protocol/openid-connect/certs}
+    audience: eirp-api
   retry:
     # Una cola de espera por valor. Cambiarlos exige borrar antes las colas existentes en RabbitMQ.
     delays: ${RETRY_DELAYS:5s,30s,120s}
