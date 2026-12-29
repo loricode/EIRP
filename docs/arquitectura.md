@@ -87,4 +87,4 @@ Quedan unos 5,5 GB para los servicios y la observabilidad. El entorno se divide 
 
 ## Decisiones detalladas
 
-Las decisiones de cada etapa, con sus alternativas, están en el `design.md` de su cambio dentro de `openspec/changes/`. La primera es [order-event-backbone](../openspec/changes/order-event-backbone/design.md).
+Las decisiones de cada etapa, con sus alternativas, están en el `design.md` de su cambio dentro de `openspec/changes/`. La primera es [order-event-backbone](../openspec/changes/archive/2026-12-29-order-event-backbone/design.md).

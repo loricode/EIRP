@@ -74,4 +74,4 @@ Medido el 29-12-2026 al terminar las pruebas de fallo:
 - [Arquitectura](docs/arquitectura.md)
 - [Hoja de ruta](docs/hoja-de-ruta.md)
 - [Guía de la etapa 1](docs/etapas/01-flujo-de-eventos.md)
-- [Especificación de la etapa 1](openspec/changes/order-event-backbone/)
+- [Especificación de la etapa 1](openspec/changes/archive/2026-12-29-order-event-backbone/)
