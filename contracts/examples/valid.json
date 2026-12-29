@@ -1,0 +1,21 @@
+{
+  "eventId": "0b8f6c1e-6f0a-4c39-9d55-0c5f6f2f7a11",
+  "eventType": "OrderAccepted",
+  "schemaVersion": 1,
+  "occurredAt": "2026-12-29T15:04:05.123456Z",
+  "correlationId": "demo-0001",
+  "data": {
+    "orderId": "5d0c2f0e-3a52-4d0e-8a3a-4a1f1f5f9b22",
+    "customerId": "CUST-001",
+    "lines": [
+      {
+        "sku": "KEYBOARD-01",
+        "quantity": 2
+      },
+      {
+        "sku": "MOUSE-01",
+        "quantity": 1
+      }
+    ]
+  }
+}

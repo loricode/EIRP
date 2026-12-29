@@ -1,0 +1,98 @@
+name: eirp
+
+x-service: &service
+  restart: unless-stopped
+  mem_limit: 512m
+  healthcheck:
+    test: ["CMD-SHELL", "wget -qO- http://localhost:$$SERVER_PORT/actuator/health/liveness || exit 1"]
+    interval: 5s
+    timeout: 3s
+    start_period: 60s
+    retries: 5
+
+services:
+  oracle:
+    image: gvenzl/oracle-free:23-slim-faststart
+    mem_limit: 2500m
+    environment:
+      ORACLE_PASSWORD: ${ORACLE_ADMIN_PASSWORD:?Falta el archivo .env}
+      ORDERS_DB_PASSWORD: ${ORDERS_DB_PASSWORD:?Falta el archivo .env}
+      FULFILLMENT_DB_PASSWORD: ${FULFILLMENT_DB_PASSWORD:?Falta el archivo .env}
+    ports: ["127.0.0.1:${ORACLE_PORT:-1521}:1521"]
+    volumes:
+      - oracle-data:/opt/oracle/oradata
+      - ./infra/oracle:/container-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD", "healthcheck.sh"]
+      interval: 5s
+      timeout: 5s
+      start_period: 90s
+      retries: 20
+
+  rabbitmq:
+    image: rabbitmq:4.4.2-management-alpine
+    # El nombre del nodo forma parte de los datos guardados: debe ser estable.
+    hostname: rabbitmq
+    mem_limit: 512m
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?Falta el archivo .env}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?Falta el archivo .env}
+    ports:
+      - "127.0.0.1:${RABBITMQ_PORT:-5672}:5672"
+      - "127.0.0.1:${RABBITMQ_UI_PORT:-15672}:15672"
+    volumes: [rabbitmq-data:/var/lib/rabbitmq]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 5s
+      timeout: 10s
+      start_period: 30s
+      retries: 10
+
+  dynamodb:
+    image: amazon/dynamodb-local:3.3.2
+    mem_limit: 512m
+    # El volumen se crea como root y la imagen usa otro usuario.
+    user: root
+    command: ["-jar", "DynamoDBLocal.jar", "-sharedDb", "-dbPath", "/data"]
+    ports: ["127.0.0.1:${DYNAMODB_PORT:-8000}:8000"]
+    volumes: [dynamodb-data:/data]
+
+  order-service:
+    <<: *service
+    image: eirp/order-service:local
+    build: { context: ., dockerfile: infra/docker/Dockerfile, args: { SERVICE: order-service } }
+    environment:
+      SERVER_PORT: 8081
+      ORDERS_DB_URL: jdbc:oracle:thin:@//oracle:1521/FREEPDB1
+      ORDERS_DB_PASSWORD: ${ORDERS_DB_PASSWORD}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: ${RABBITMQ_USER}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+    ports: ["127.0.0.1:${ORDER_SERVICE_PORT:-8081}:8081"]
+    depends_on:
+      oracle: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+
+  event-processor:
+    <<: *service
+    image: eirp/event-processor:local
+    build: { context: ., dockerfile: infra/docker/Dockerfile, args: { SERVICE: event-processor } }
+    environment:
+      SERVER_PORT: 8082
+      FULFILLMENT_DB_URL: jdbc:oracle:thin:@//oracle:1521/FREEPDB1
+      FULFILLMENT_DB_PASSWORD: ${FULFILLMENT_DB_PASSWORD}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: ${RABBITMQ_USER}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      DYNAMODB_ENDPOINT: http://dynamodb:8000
+      RETRY_DELAYS: ${RETRY_DELAYS:-5s,30s,120s}
+    ports: ["127.0.0.1:${EVENT_PROCESSOR_PORT:-8082}:8082"]
+    depends_on:
+      oracle: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+      dynamodb: { condition: service_started }
+
+volumes:
+  oracle-data:
+  rabbitmq-data:
+  dynamodb-data:

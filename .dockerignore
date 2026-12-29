@@ -1,0 +1,9 @@
+*
+!gradlew
+!*.kts
+!gradle.properties
+!gradle
+!contracts
+!services
+services/*/build
+services/*/bin
