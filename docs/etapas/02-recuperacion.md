@@ -35,7 +35,7 @@ El segundo apareció porque falló una prueba nueva. La prueba de la DLQ, en cam
 
 ## Recorrido recomendado
 
-1. Lee `Failure` y dibuja su diagrama de estados sin mirar el del [diseño](../../openspec/changes/recovery-and-replay/design.md).
+1. Lee `Failure` y dibuja su diagrama de estados sin mirar el del [diseño](../../openspec/changes/archive/2026-12-29-recovery-and-replay/design.md).
 2. Sigue un reproceso: `FailureController`, `FailureDecisions`, `ReplayRelay`, `ReplayTracking`.
 3. Ejecuta `python tests/failure/run.py operations` y observa cuántos reprocesos quedan sin cerrar tras cada caída.
 4. Pide un token de `viewer` y otro de `operator`, y compara sus permisos.

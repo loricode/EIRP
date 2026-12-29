@@ -1,0 +1,43 @@
+# access-control Specification
+
+## Purpose
+Garantiza que solo sistemas y personas identificados usan las API, y que cada uno puede hacer únicamente lo que le corresponde.
+## Requirements
+### Requirement: Autenticación obligatoria
+Todas las API SHALL exigir un token vigente, firmado por el servidor de identidad y emitido para EIRP. Solo la comprobación de salud SHALL ser pública.
+
+#### Scenario: Sin token o con uno inválido
+- **WHEN** llega una petición sin token, con uno caducado, con una firma incorrecta o emitido para otro sistema
+- **THEN** el sistema responde 401 y no ejecuta la operación
+
+#### Scenario: Comprobación de salud
+- **WHEN** se consulta la salud de un servicio sin token
+- **THEN** el servicio responde si está disponible, sin detalles internos
+
+### Requirement: Permisos por función
+El sistema SHALL aplicar estos permisos y responder 403 cuando falte el necesario:
+
+| Permiso | Permite |
+| --- | --- |
+| `orders:write` | Registrar órdenes y consultar las propias |
+| `events:read` | Consultar el estado de los eventos |
+| `failures:read` | Listar fallos y ver su detalle, sin el mensaje original |
+| `failures:operate` | Ver el mensaje original, reprocesar y descartar |
+| `audit:read` | Consultar la auditoría |
+| `metrics:read` | Consultar las métricas |
+
+#### Scenario: Permiso insuficiente
+- **WHEN** un usuario con solo `failures:read` intenta reprocesar un fallo
+- **THEN** el sistema responde 403 y el fallo no cambia
+
+#### Scenario: Funciones separadas
+- **WHEN** un operador sin `audit:read` consulta la auditoría
+- **THEN** el sistema responde 403
+
+### Requirement: Continuidad sin servidor de identidad
+Los servicios SHALL seguir aceptando tokens vigentes durante una caída del servidor de identidad, siempre que ya conozcan sus claves de firma.
+
+#### Scenario: Servidor de identidad caído
+- **WHEN** el servidor de identidad cae después de que un servicio haya validado algún token
+- **THEN** las peticiones con tokens vigentes se siguen atendiendo
+

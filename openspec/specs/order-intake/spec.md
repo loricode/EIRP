@@ -16,7 +16,7 @@ El sistema SHALL aceptar una orden con un identificador de cliente y entre 1 y 1
 - **AND** no guarda la orden ni genera un evento
 
 ### Requirement: Idempotencia de la petición
-El sistema SHALL exigir la cabecera `Idempotency-Key` en el registro de órdenes y SHALL crear como máximo una orden por clave.
+El sistema SHALL exigir la cabecera `Idempotency-Key` en el registro de órdenes y SHALL crear como máximo una orden por clave y sistema cliente. El sistema cliente se obtiene del token, no del contenido de la petición.
 
 #### Scenario: Reintento idéntico
 - **WHEN** un cliente repite una petición aceptada con la misma clave y el mismo contenido
@@ -35,16 +35,24 @@ El sistema SHALL exigir la cabecera `Idempotency-Key` en el registro de órdenes
 - **WHEN** un cliente registra una orden sin `Idempotency-Key`
 - **THEN** el sistema responde 400 y no guarda la orden
 
+#### Scenario: Dos clientes con la misma clave
+- **WHEN** dos sistemas cliente registran órdenes con la misma clave
+- **THEN** se crean dos órdenes y ninguno recibe datos del otro
+
 ### Requirement: Consulta de órdenes
-El sistema SHALL permitir consultar una orden por su identificador.
+El sistema SHALL permitir consultar una orden por su identificador al sistema cliente que la registró.
 
 #### Scenario: Orden existente
-- **WHEN** se consulta una orden registrada
+- **WHEN** un sistema cliente consulta una orden que registró
 - **THEN** el sistema responde 200 con el cliente, las líneas, la fecha de registro, el `eventId` y el identificador de correlación
 
 #### Scenario: Orden inexistente
 - **WHEN** se consulta un identificador que no existe
 - **THEN** el sistema responde 404
+
+#### Scenario: Orden de otro cliente
+- **WHEN** un sistema cliente consulta una orden que registró otro
+- **THEN** el sistema responde 404, igual que si no existiera
 
 ### Requirement: Correlación de la operación
 El sistema SHALL asociar a cada orden un identificador de correlación que acompaña a la operación hasta el final de su procesamiento.
