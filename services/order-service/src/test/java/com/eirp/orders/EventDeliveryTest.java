@@ -150,7 +150,7 @@ class EventDeliveryTest extends IntegrationTest {
 
     private RegisteredOrder register(String key) {
         return registration.register(
-                new OrderDraft("CUST-1", List.of(new OrderDraft.Line("A", 1))), key, "corr-" + key);
+                new OrderDraft("CUST-1", List.of(new OrderDraft.Line("A", 1))), "shop", key, "corr-" + key);
     }
 
     private int pendingInDatabase() {

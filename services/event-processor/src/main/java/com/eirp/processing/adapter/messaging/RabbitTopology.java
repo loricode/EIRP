@@ -20,7 +20,7 @@ class RabbitTopology {
     static final String EXCHANGE = "orders.events";
     static final String QUEUE = "order-events.process";
     static final String DEAD_LETTER_QUEUE = "order-events.dlq";
-    private static final int DELIVERY_LIMIT = 5;
+    static final int DELIVERY_LIMIT = 5;
 
     /** @param failedAttempt intento que acaba de fallar; el primero espera en la cola 1 */
     static String retryQueue(int failedAttempt) {
@@ -37,8 +37,14 @@ class RabbitTopology {
         // El asterisco incluye versiones futuras: es mejor apartarlas en la DLQ que no recibirlas.
         Binding binding = BindingBuilder.bind(main).to(exchange).with("order.accepted.*");
 
-        List<Declarable> declarables = new ArrayList<>(
-                List.of(exchange, main, binding, QueueBuilder.durable(DEAD_LETTER_QUEUE).quorum().build()));
+        // Sin este argumento, RabbitMQ borra un mensaje tras 21 entregas sin confirmar.
+        // operations-service declara la misma cola: los argumentos deben coincidir.
+        Queue deadLetters = QueueBuilder.durable(DEAD_LETTER_QUEUE)
+                .quorum()
+                .withArgument("x-delivery-limit", -1)
+                .build();
+
+        List<Declarable> declarables = new ArrayList<>(List.of(exchange, main, binding, deadLetters));
         for (int i = 0; i < delays.length; i++) {
             // Una cola por espera: RabbitMQ solo hace vencer el mensaje que está al frente.
             declarables.add(deadLetteringTo(QUEUE, QueueBuilder.durable(retryQueue(i + 1))

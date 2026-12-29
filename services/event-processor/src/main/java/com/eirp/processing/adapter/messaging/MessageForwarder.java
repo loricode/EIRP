@@ -16,6 +16,10 @@ class MessageForwarder {
 
     private static final long CONFIRM_TIMEOUT_SECONDS = 5;
 
+    /** Los pone RabbitMQ al reentregar. En la copia serían falsos: empieza una vida nueva. */
+    static final String DELIVERY_COUNT = "x-delivery-count";
+    private static final String ACQUIRED_COUNT = "x-acquired-count";
+
     private final RabbitTemplate rabbit;
 
     MessageForwarder(RabbitTemplate rabbit) {
@@ -24,6 +28,8 @@ class MessageForwarder {
 
     void forward(Message original, String queue, Map<String, Object> headers) {
         Message copy = MessageBuilder.fromClonedMessage(original)
+                .removeHeader(DELIVERY_COUNT)
+                .removeHeader(ACQUIRED_COUNT)
                 .copyHeaders(headers)
                 .setDeliveryMode(MessageDeliveryMode.PERSISTENT)
                 .build();

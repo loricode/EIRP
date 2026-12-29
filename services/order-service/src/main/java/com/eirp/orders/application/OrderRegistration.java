@@ -31,20 +31,21 @@ public class OrderRegistration {
         this.clock = clock;
     }
 
-    public RegisteredOrder register(OrderDraft draft, String idempotencyKey, String correlationId) {
+    public RegisteredOrder register(
+            OrderDraft draft, String clientId, String idempotencyKey, String correlationId) {
         // Oracle guarda microsegundos; se recorta antes para que lo leído sea igual a lo escrito.
         Order order = Order.accept(draft, correlationId, clock.instant().truncatedTo(ChronoUnit.MICROS));
         String fingerprint = fingerprint(order);
         try {
             transaction.executeWithoutResult(status -> {
-                orders.save(order, idempotencyKey, fingerprint);
+                orders.save(order, clientId, idempotencyKey, fingerprint);
                 outbox.append(order);
             });
             return new RegisteredOrder(order.id(), order.eventId(), order.correlationId());
         } catch (IdempotencyKeyTakenException e) {
             // Se intenta insertar y se resuelve el choque: consultar antes dejaría una ventana
             // entre dos peticiones simultáneas con la misma clave.
-            StoredRequest stored = orders.findRequest(idempotencyKey).orElseThrow(() -> e);
+            StoredRequest stored = orders.findRequest(clientId, idempotencyKey).orElseThrow(() -> e);
             if (!stored.fingerprint().equals(fingerprint)) {
                 throw new IdempotencyConflictException();
             }

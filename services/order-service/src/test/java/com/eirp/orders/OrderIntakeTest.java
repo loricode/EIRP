@@ -21,6 +21,8 @@ import org.springframework.test.web.servlet.assertj.MvcTestResult;
 
 class OrderIntakeTest extends IntegrationTest {
 
+    private static final String SHOP = IDENTITY.bearer("shop", "orders:write");
+    private static final String MARKETPLACE = IDENTITY.bearer("marketplace", "orders:write");
     private static final String ORDER = """
             {"customerId":"CUST-1","lines":[{"sku":"A","quantity":2},{"sku":"B","quantity":1}]}""";
     private static final String SAME_ORDER_OTHER_LINE_ORDER = """
@@ -33,7 +35,7 @@ class OrderIntakeTest extends IntegrationTest {
         MvcTestResult response = post("key", "trace-42", ORDER);
 
         assertThat(response).hasStatus(202).hasHeader("X-Correlation-Id", "trace-42");
-        MvcTestResult found = http.get().uri("/api/v1/orders/{id}", read(response, "$.orderId")).exchange();
+        MvcTestResult found = get(SHOP, read(response, "$.orderId"));
         assertThat(found).hasStatusOk();
         assertThat(read(found, "$.eventId")).isEqualTo(read(response, "$.eventId"));
         assertThat(read(found, "$.customerId")).isEqualTo("CUST-1");
@@ -76,7 +78,7 @@ class OrderIntakeTest extends IntegrationTest {
         MvcTestResult first = post("key", null, ORDER);
 
         assertThat(post("key", null, OTHER_ORDER)).hasStatus(422);
-        MvcTestResult found = http.get().uri("/api/v1/orders/{id}", read(first, "$.orderId")).exchange();
+        MvcTestResult found = get(SHOP, read(first, "$.orderId"));
         assertThat(read(found, "$.lines[0].quantity")).isEqualTo("2");
         assertThat(count("orders")).isEqualTo(1);
     }
@@ -124,11 +126,50 @@ class OrderIntakeTest extends IntegrationTest {
 
     @Test
     void returnsNotFoundForUnknownOrders() {
-        assertThat(http.get().uri("/api/v1/orders/{id}", UUID.randomUUID())).hasStatus(404);
+        assertThat(get(SHOP, UUID.randomUUID().toString())).hasStatus(404);
+    }
+
+    @Test
+    void separatesTheKeysAndOrdersOfEachClient() {
+        MvcTestResult shop = post(SHOP, "key", null, ORDER);
+        MvcTestResult marketplace = post(MARKETPLACE, "key", null, OTHER_ORDER);
+
+        assertThat(marketplace).hasStatus(202);
+        assertThat(read(marketplace, "$.orderId")).isNotEqualTo(read(shop, "$.orderId"));
+        assertThat(get(MARKETPLACE, read(marketplace, "$.orderId"))).hasStatusOk();
+        assertThat(get(MARKETPLACE, read(shop, "$.orderId"))).hasStatus(404);
+        assertThat(count("orders")).isEqualTo(2);
+    }
+
+    @Test
+    void requiresAValidTokenWithPermission() {
+        for (String invalid : IDENTITY.invalidBearers("shop", "orders:write")) {
+            assertThat(post(invalid, "key", null, ORDER)).hasStatus(401);
+        }
+        assertThat(post("", "key", null, ORDER)).hasStatus(401);
+        assertThat(post(IDENTITY.bearer("shop", "events:read"), "key", null, ORDER)).hasStatus(403);
+        assertThat(count("orders")).isZero();
+    }
+
+    @Test
+    void onlyHealthIsPublic() {
+        assertThat(http.get().uri("/actuator/health")).hasStatusOk().bodyJson().doesNotHavePath("$.components");
+        assertThat(http.get().uri("/actuator/metrics")).hasStatus(401);
+        assertThat(http.get().uri("/actuator/metrics").header("Authorization", SHOP)).hasStatus(403);
+        assertThat(http.get().uri("/actuator/metrics").header("Authorization", IDENTITY.bearer("m", "metrics:read")))
+                .hasStatusOk();
+    }
+
+    private MvcTestResult get(String token, String orderId) {
+        return http.get().uri("/api/v1/orders/{id}", orderId).header("Authorization", token).exchange();
     }
 
     private MvcTestResult post(String key, String correlationId, String body) {
-        var request = http.post().uri("/api/v1/orders").contentType(MediaType.APPLICATION_JSON).content(body);
+        return post(SHOP, key, correlationId, body);
+    }
+
+    private MvcTestResult post(String token, String key, String correlationId, String body) {
+        var request = http.post().uri("/api/v1/orders").header("Authorization", token).contentType(MediaType.APPLICATION_JSON).content(body);
         if (key != null) {
             request = request.header("Idempotency-Key", key);
         }

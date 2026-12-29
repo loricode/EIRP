@@ -75,8 +75,8 @@ Es una respuesta de negocio, no un fallo. Reintentarla consume recursos y retras
 
 - El outbox se consulta cada 500 ms, lo que añade latencia.
 - `processed_event` y `outbox_event` crecen sin límite hasta que se defina su purga.
-- Si RabbitMQ aparta un mensaje por superar el límite de entregas, el estado no pasa a `DEAD_LETTERED`.
-- Todavía no se puede reprocesar desde la DLQ; es la etapa 2.
+
+La [etapa 2](02-recuperacion.md) resolvió otras tres: los eventos que tumbaban al procesador no actualizaban su estado, la DLQ podía perder mensajes y no había forma de reprocesar.
 </details>
 
 ## Qué prueba cubre cada escenario

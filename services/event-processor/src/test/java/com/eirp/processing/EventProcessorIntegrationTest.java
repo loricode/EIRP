@@ -16,6 +16,7 @@ import com.eirp.processing.domain.EventStatus;
 import com.eirp.processing.domain.OrderAccepted;
 import com.eirp.processing.domain.OrderAccepted.Line;
 import com.eirp.processing.domain.Outcome;
+import com.eirp.testing.TestIdentityServer;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -65,6 +66,8 @@ class EventProcessorIntegrationTest {
     static final GenericContainer<?> DYNAMO =
             new GenericContainer<>("amazon/dynamodb-local:3.3.2").withExposedPorts(8000);
 
+    static final TestIdentityServer IDENTITY = new TestIdentityServer();
+
     static {
         ORACLE.start();
         RABBIT.start();
@@ -73,6 +76,7 @@ class EventProcessorIntegrationTest {
 
     @DynamicPropertySource
     static void dynamo(DynamicPropertyRegistry registry) {
+        IDENTITY.register(registry);
         registry.add("eirp.dynamodb.endpoint", () -> "http://" + DYNAMO.getHost() + ":" + DYNAMO.getMappedPort(8000));
     }
 
@@ -268,13 +272,88 @@ class EventProcessorIntegrationTest {
         publish(event);
         awaitStatus(event, EventStatus.PROCESSED);
 
-        assertThat(http.get().uri("/api/v1/events/{id}", event.eventId()))
+        String token = IDENTITY.bearer("operator", "events:read");
+        assertThat(http.get().uri("/api/v1/events/{id}", event.eventId()).header("Authorization", token))
                 .hasStatusOk()
                 .bodyJson()
                 .hasPathSatisfying("$.status", status -> status.assertThat().isEqualTo("PROCESSED"))
                 .hasPathSatisfying("$.correlationId", id -> id.assertThat().isEqualTo("corr-1"))
                 .hasPathSatisfying("$.history[0].attempt", attempt -> attempt.assertThat().isEqualTo(1));
-        assertThat(http.get().uri("/api/v1/events/{id}", UUID.randomUUID())).hasStatus(404);
+        assertThat(http.get().uri("/api/v1/events/{id}", UUID.randomUUID()).header("Authorization", token))
+                .hasStatus(404);
+    }
+
+    @Test
+    void requiresAValidTokenWithPermission() {
+        var uri = "/api/v1/events/" + UUID.randomUUID();
+        assertThat(http.get().uri(uri)).hasStatus(401);
+        for (String invalid : IDENTITY.invalidBearers("operator", "events:read")) {
+            assertThat(http.get().uri(uri).header("Authorization", invalid)).hasStatus(401);
+        }
+        assertThat(http.get().uri(uri).header("Authorization", IDENTITY.bearer("shop", "orders:write"))).hasStatus(403);
+        assertThat(http.get().uri("/actuator/health")).hasStatusOk();
+    }
+
+    @Test
+    void quarantinesAnEventThatNeverFinishes() {
+        OrderAccepted event = event(new Line("A", 1));
+        // Un error imprevisto devuelve el mensaje a la cola, igual que una caída del proceso.
+        var crashes = doThrow(new IllegalStateException("simulated crash"));
+        for (int i = 1; i < 5; i++) {
+            crashes = crashes.doThrow(new IllegalStateException("simulated crash"));
+        }
+        crashes.doCallRealMethod().when(statuses).record(argThat(t -> t != null && t.eventId().equals(event.eventId())));
+
+        publish(event);
+
+        EventView view = awaitStatus(event, EventStatus.DEAD_LETTERED);
+        assertThat(view.history().getLast().reason()).isEqualTo("Delivered 6 times without finishing");
+        assertThat(rabbit.receive(DLQ, 5_000).getMessageProperties().getMessageId()).isEqualTo(event.eventId().toString());
+    }
+
+    @Test
+    void keepsDeadLettersHoweverManyTimesTheyAreReturned() {
+        rabbit.convertAndSend("", DLQ, "kept");
+
+        for (int i = 0; i < 30; i++) {
+            assertThat(returnToQueue(DLQ)).as("delivery %d", i + 1).isTrue();
+        }
+
+        assertThat(rabbit.receive(DLQ, 5_000).getBody()).asString().isEqualTo("kept");
+    }
+
+    @Test
+    void keepsTheHistoryOfEveryReplay() {
+        OrderAccepted event = event(new Line("A", 2));
+        var failures = doThrow(new QueryTimeoutException("simulated"));
+        for (int i = 1; i < 5; i++) {
+            failures = failures.doThrow(new QueryTimeoutException("simulated"));
+        }
+        failures.doCallRealMethod().when(ledger).reserveOnce(argThat(isSame(event)));
+        publish(event);
+        awaitStatus(event, EventStatus.DEAD_LETTERED);
+
+        rabbit.send("", "order-events.process", MessageBuilder.withBody(json(event, 1).getBytes(StandardCharsets.UTF_8))
+                .setHeader("x-eirp-replay", 1)
+                .build());
+
+        EventView view = awaitStatus(event, EventStatus.PROCESSED);
+        assertThat(view.replays()).isEqualTo(1);
+        assertThat(view.attempts()).isEqualTo(2);
+        assertThat(view.history()).extracting(HistoryEntry::replay).containsExactly(0, 0, 0, 0, 1, 1);
+        assertThat(available("A")).isEqualTo(8);
+    }
+
+    private boolean returnToQueue(String queue) {
+        return await().atMost(LIMIT).until(() -> rabbit.execute(channel -> {
+            var message = channel.basicGet(queue, false);
+            if (message == null) {
+                return false;
+            }
+            // reject cuenta como entrega fallida; nack no, y la prueba no demostraría nada.
+            channel.basicReject(message.getEnvelope().getDeliveryTag(), true);
+            return true;
+        }), returned -> returned);
     }
 
     private List<Outcome> inParallel(List<OrderAccepted> events) throws Exception {

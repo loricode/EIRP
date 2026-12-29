@@ -2,6 +2,7 @@ package com.eirp.processing.application;
 
 import com.eirp.processing.application.EventStatusStore.Transition;
 import com.eirp.processing.application.EventStatusStore.UnavailableException;
+import com.eirp.processing.domain.Delivery;
 import com.eirp.processing.domain.EventStatus;
 import com.eirp.processing.domain.OrderAccepted;
 import com.eirp.processing.domain.Outcome;
@@ -34,36 +35,37 @@ public class EventProcessing {
         this.clock = clock;
     }
 
-    public Decision process(OrderAccepted event, int attempt) {
+    public Decision process(OrderAccepted event, Delivery delivery) {
         Outcome outcome;
         try {
             outcome = ledger.reserveOnce(event);
         } catch (RuntimeException e) {
             // Una causa desconocida se trata como transitoria: si persiste, acabará en la DLQ.
-            return failed(event, attempt, e);
+            return failed(event, delivery, e);
         }
         Transition transition = new Transition(
                 event.eventId(),
                 event.correlationId(),
                 outcome.status(),
-                attempt,
+                delivery,
                 outcome.rejectionReason(),
                 outcome.decidedAt());
         return recordThen(transition, new Decision.Complete());
     }
 
-    /** Para mensajes que incumplen el contrato, si al menos pudo leerse su identificador. */
-    public Decision reject(UUID eventId, String correlationId, int attempt, String reason) {
-        Decision deadLetter = new Decision.DeadLetter(attempt, reason);
+    /** Aparta un mensaje sin procesarlo. {@code eventId} es nulo si no pudo leerse. */
+    public Decision reject(UUID eventId, String correlationId, Delivery delivery, String reason) {
+        Decision deadLetter = new Decision.DeadLetter(delivery.attempt(), reason);
         return eventId == null
                 ? deadLetter
                 : recordThen(
                         new Transition(
-                                eventId, correlationId, EventStatus.DEAD_LETTERED, attempt, reason, clock.instant()),
+                                eventId, correlationId, EventStatus.DEAD_LETTERED, delivery, reason, clock.instant()),
                         deadLetter);
     }
 
-    private Decision failed(OrderAccepted event, int attempt, RuntimeException cause) {
+    private Decision failed(OrderAccepted event, Delivery delivery, RuntimeException cause) {
+        int attempt = delivery.attempt();
         String reason = cause.getClass().getSimpleName() + ": " + cause.getMessage();
         boolean retry = retryPolicy.allowsRetryAfter(attempt);
         log.warn("Event {} failed on attempt {} ({}): {}",
@@ -72,7 +74,7 @@ public class EventProcessing {
                 event.eventId(),
                 event.correlationId(),
                 retry ? EventStatus.RETRYING : EventStatus.DEAD_LETTERED,
-                attempt,
+                delivery,
                 reason,
                 clock.instant());
         return recordThen(transition, retry ? new Decision.Retry(attempt) : new Decision.DeadLetter(attempt, reason));
@@ -85,7 +87,7 @@ public class EventProcessing {
         } catch (UnavailableException e) {
             log.warn("Status {} of event {} postponed: {}",
                     transition.status(), transition.eventId(), e.getCause().getMessage());
-            return new Decision.Postpone(transition.attempt());
+            return new Decision.Postpone(transition.delivery().attempt());
         }
     }
 }

@@ -55,7 +55,7 @@ La petición cambia el estado a `REPLAY_REQUESTED` y escribe la auditoría en un
 
 Si el proceso cae entre publicar y guardar, publica otra copia con el mismo número, y el procesador descarta el efecto repetido.
 
-El cambio de estado es `UPDATE ... WHERE state = 'OPEN'`. Si no modifica ninguna fila, otro operador llegó antes.
+Antes de decidir, la transacción bloquea cada fallo con `SELECT ... FOR UPDATE`, siempre en el mismo orden, y el dominio comprueba si el cambio es válido. De dos operadores simultáneos, el segundo espera y encuentra el fallo ya en `REPLAY_REQUESTED`.
 
 ### 4. El mensaje vuelve a la cola del procesador, no al exchange
 
@@ -74,6 +74,8 @@ Un proceso periódico pregunta a `GET /api/v1/events/{eventId}` por los fallos e
 
 En la etapa 1, si un evento agotaba las 5 entregas, RabbitMQ lo movía a la DLQ y su estado no se actualizaba. Ahora el procesador lee `x-delivery-count` antes de trabajar: en la última entrega permitida no procesa el evento, sino que registra `DEAD_LETTERED` y lo aparta él mismo. El límite de RabbitMQ queda como última protección.
 
+El contador de RabbitMQ aumenta en todos los mensajes que el procesador tenía reservados al caer, no solo en el culpable. Tras cinco caídas seguidas pueden apartarse también eventos sanos; el operador puede reprocesarlos sin riesgo.
+
 ### 7. Historial con reprocesos
 
 El número de reproceso forma parte de la clave de cada entrada del historial, y el orden entre estados pasa a ser (reproceso, intento). Sin este cambio, el primer intento de un reproceso parecería más antiguo que el cuarto del original y se ignoraría.
@@ -87,7 +89,7 @@ El número de reproceso forma parte de la clave de cada entrada del historial, y
 
 ### 9. Keycloak y validación local de tokens
 
-Cada servicio valida firma, emisor, caducidad y audiencia (`eirp-api`) con las claves públicas de Keycloak, que guarda en memoria. Por eso sigue funcionando si Keycloak cae. A cambio, un permiso retirado sigue vigente hasta que caduque el token: 5 minutos.
+Cada servicio valida firma, emisor, caducidad y audiencia (`eirp-api`) con las claves públicas de Keycloak. Las guarda en memoria y, si Keycloak no responde, sigue usándolas hasta una hora. Una clave retirada durante una caída seguiría aceptándose ese tiempo como máximo. A cambio, un permiso retirado sigue vigente hasta que caduque el token: 5 minutos.
 
 Keycloak se publica en `localhost:8180`, pero los contenedores lo alcanzan como `keycloak:8080`. El emisor se fija con `KC_HOSTNAME` y las claves se leen por la dirección interna.
 

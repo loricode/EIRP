@@ -1,0 +1,68 @@
+server:
+  port: 8083
+  shutdown: graceful
+
+spring:
+  application:
+    name: operations-service
+  datasource:
+    url: ${OPERATIONS_DB_URL:jdbc:oracle:thin:@//localhost:1521/FREEPDB1}
+    username: ${OPERATIONS_DB_USER:OPERATIONS_APP}
+    password: ${OPERATIONS_DB_PASSWORD:}
+    hikari:
+      maximum-pool-size: 10
+      connection-timeout: 3000
+      # Las tablas son de otro usuario; así no hace falta nombrarlo en cada consulta.
+      connection-init-sql: ALTER SESSION SET CURRENT_SCHEMA = ${spring.flyway.user}
+  flyway:
+    url: ${spring.datasource.url}
+    user: ${OPERATIONS_OWNER_DB_USER:OPERATIONS_OWNER}
+    password: ${OPERATIONS_OWNER_DB_PASSWORD:}
+    placeholders:
+      app_user: ${spring.datasource.username}
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USER:}
+    password: ${RABBITMQ_PASSWORD:}
+    connection-timeout: 3s
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    template:
+      mandatory: true
+  security:
+    oauth2:
+      client:
+        # Identidad propia del servicio para consultar al procesador.
+        registration:
+          event-processor:
+            provider: identity
+            client-id: operations-service
+            client-secret: ${OPERATIONS_CLIENT_SECRET:}
+            authorization-grant-type: client_credentials
+        provider:
+          identity:
+            token-uri: ${TOKEN_URI:${eirp.security.issuer}/protocol/openid-connect/token}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus,metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+eirp:
+  security:
+    # El emisor es la dirección pública de Keycloak; las claves pueden leerse por la interna.
+    issuer: ${TOKEN_ISSUER:http://localhost:8180/realms/eirp}
+    jwks-uri: ${TOKEN_JWKS_URI:${eirp.security.issuer}/protocol/openid-connect/certs}
+    audience: eirp-api
+  event-processor:
+    url: ${EVENT_PROCESSOR_URL:http://localhost:8082}
+  replay:
+    publish-interval: 500ms
+    check-interval: 1s
+    batch-size: 50

@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.eirp.processing.application.EventStatusStore.EventView;
 import com.eirp.processing.application.EventStatusStore.Transition;
 import com.eirp.processing.application.EventStatusStore.UnavailableException;
+import com.eirp.processing.domain.Delivery;
 import com.eirp.processing.domain.EventStatus;
 import com.eirp.processing.domain.OrderAccepted;
 import com.eirp.processing.domain.OrderAccepted.Line;
@@ -30,8 +31,8 @@ class EventProcessingTest {
 
     @Test
     void completesProcessedAndRejectedEvents() {
-        assertThat(processing(event -> new Outcome(null, NOW)).process(EVENT, 1)).isEqualTo(new Decision.Complete());
-        assertThat(processing(event -> new Outcome("no stock", NOW)).process(EVENT, 1)).isEqualTo(new Decision.Complete());
+        assertThat(processing(event -> new Outcome(null, NOW)).process(EVENT, new Delivery(0, 1))).isEqualTo(new Decision.Complete());
+        assertThat(processing(event -> new Outcome("no stock", NOW)).process(EVENT, new Delivery(0, 1))).isEqualTo(new Decision.Complete());
 
         assertThat(recorded).extracting(Transition::status).containsExactly(EventStatus.PROCESSED, EventStatus.REJECTED);
         assertThat(recorded.getLast().reason()).isEqualTo("no stock");
@@ -41,9 +42,9 @@ class EventProcessingTest {
     void retriesThreeTimesAndThenGivesUp() {
         EventProcessing processing = processing(EventProcessingTest::databaseDown);
 
-        assertThat(processing.process(EVENT, 1)).isEqualTo(new Decision.Retry(1));
-        assertThat(processing.process(EVENT, 3)).isEqualTo(new Decision.Retry(3));
-        assertThat(processing.process(EVENT, 4))
+        assertThat(processing.process(EVENT, new Delivery(0, 1))).isEqualTo(new Decision.Retry(1));
+        assertThat(processing.process(EVENT, new Delivery(0, 3))).isEqualTo(new Decision.Retry(3));
+        assertThat(processing.process(EVENT, new Delivery(0, 4)))
                 .isEqualTo(new Decision.DeadLetter(4, "IllegalStateException: database down"));
         assertThat(recorded).extracting(Transition::status)
                 .containsExactly(EventStatus.RETRYING, EventStatus.RETRYING, EventStatus.DEAD_LETTERED);
@@ -53,17 +54,17 @@ class EventProcessingTest {
     void doesNotSpendAnAttemptWhenTheStatusCannotBeStored() {
         storeAvailable = false;
 
-        assertThat(processing(event -> new Outcome(null, NOW)).process(EVENT, 2)).isEqualTo(new Decision.Postpone(2));
-        assertThat(processing(EventProcessingTest::databaseDown).process(EVENT, 4)).isEqualTo(new Decision.Postpone(4));
+        assertThat(processing(event -> new Outcome(null, NOW)).process(EVENT, new Delivery(0, 2))).isEqualTo(new Decision.Postpone(2));
+        assertThat(processing(EventProcessingTest::databaseDown).process(EVENT, new Delivery(0, 4))).isEqualTo(new Decision.Postpone(4));
     }
 
     @Test
     void discardsContractViolationsEvenWithoutAnIdentifier() {
         EventProcessing processing = processing(EventProcessingTest::databaseDown);
 
-        assertThat(processing.reject(null, null, 1, "unreadable")).isEqualTo(new Decision.DeadLetter(1, "unreadable"));
+        assertThat(processing.reject(null, null, new Delivery(0, 1), "unreadable")).isEqualTo(new Decision.DeadLetter(1, "unreadable"));
         assertThat(recorded).isEmpty();
-        assertThat(processing.reject(EVENT.eventId(), "corr", 1, "v2")).isEqualTo(new Decision.DeadLetter(1, "v2"));
+        assertThat(processing.reject(EVENT.eventId(), "corr", new Delivery(0, 1), "v2")).isEqualTo(new Decision.DeadLetter(1, "v2"));
         assertThat(recorded).extracting(Transition::status).containsExactly(EventStatus.DEAD_LETTERED);
     }
 

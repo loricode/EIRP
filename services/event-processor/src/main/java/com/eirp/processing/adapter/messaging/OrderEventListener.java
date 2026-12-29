@@ -3,6 +3,8 @@ package com.eirp.processing.adapter.messaging;
 import com.eirp.processing.adapter.messaging.EventContract.ViolationException;
 import com.eirp.processing.application.Decision;
 import com.eirp.processing.application.EventProcessing;
+import com.eirp.processing.domain.Delivery;
+import com.eirp.processing.domain.OrderAccepted;
 import com.rabbitmq.client.Channel;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.io.IOException;
@@ -18,6 +20,7 @@ import org.springframework.stereotype.Component;
 class OrderEventListener {
 
     static final String ATTEMPT_HEADER = "x-eirp-attempt";
+    static final String REPLAY_HEADER = "x-eirp-replay";
     static final String ATTEMPTS_HEADER = "x-eirp-attempts";
     static final String REASON_HEADER = "x-eirp-reason";
     private static final int MAX_REASON_LENGTH = 1000;
@@ -50,20 +53,32 @@ class OrderEventListener {
             settle(message, decision);
             metrics.counter("eirp.events.handled", "decision", decision.getClass().getSimpleName()).increment();
         } catch (RuntimeException e) {
-            // Ni siquiera se pudo reenviar. Vuelve a la cola; el límite de entregas evita un bucle infinito.
+            // Ni siquiera se pudo reenviar. Vuelve a la cola con reject y no con nack: RabbitMQ solo cuenta
+            // el primero, y sin ese contador el mensaje podría girar sin fin.
             log.error("Message {} returned to the queue", message.getMessageProperties().getMessageId(), e);
-            channel.basicNack(tag, false, true);
+            channel.basicReject(tag, true);
             return;
         }
         channel.basicAck(tag, false);
     }
 
     private Decision decide(Message message) {
-        int attempt = attemptOf(message);
+        Delivery delivery = new Delivery(
+                intHeader(message, REPLAY_HEADER, 0), Math.max(1, intHeader(message, ATTEMPT_HEADER, 1)));
         try {
-            return processing.process(contract.read(message.getBody()), attempt);
+            OrderAccepted event = contract.read(message.getBody());
+            int returned = intHeader(message, MessageForwarder.DELIVERY_COUNT, 0);
+            if (returned >= RabbitTopology.DELIVERY_LIMIT) {
+                // Última entrega antes de que RabbitMQ lo aparte por su cuenta, sin dejar constancia del estado.
+                return processing.reject(
+                        event.eventId(),
+                        event.correlationId(),
+                        delivery,
+                        "Delivered " + (returned + 1) + " times without finishing");
+            }
+            return processing.process(event, delivery);
         } catch (ViolationException e) {
-            return processing.reject(e.eventId(), e.correlationId(), attempt, e.getMessage());
+            return processing.reject(e.eventId(), e.correlationId(), delivery, e.getMessage());
         }
     }
 
@@ -85,8 +100,8 @@ class OrderEventListener {
         }
     }
 
-    private static int attemptOf(Message message) {
-        Object attempt = message.getMessageProperties().getHeader(ATTEMPT_HEADER);
-        return attempt instanceof Number number ? Math.max(1, number.intValue()) : 1;
+    private static int intHeader(Message message, String name, int defaultValue) {
+        Object value = message.getMessageProperties().getHeader(name);
+        return value instanceof Number number ? number.intValue() : defaultValue;
     }
 }

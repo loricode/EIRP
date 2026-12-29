@@ -50,6 +50,7 @@ flowchart LR
 | `order-service` | Java, Spring Boot | Recibir órdenes y publicar sus eventos | 1 |
 | `event-processor` | Java, Spring Boot | Procesar eventos, reintentar y apartar fallos | 1 |
 | `operations-service` | Java, Spring Boot | DLQ, reproceso, auditoría, incidentes y catálogo de servicios | 2 |
+| `keycloak` | Keycloak | Identidad de personas y sistemas, y emisión de tokens | 2 |
 | Observabilidad | OpenTelemetry, Grafana | Métricas, trazas y logs | 3 |
 | `api-gateway` | Spring Cloud Gateway | Entrada única, seguridad y límites de tráfico | 4 |
 | `config-server` | Spring Cloud Config | Configuración centralizada | 4 |
@@ -61,9 +62,15 @@ flowchart LR
 
 | Dato | Almacén | Motivo |
 | --- | --- | --- |
-| Órdenes, inventario y auditoría | Oracle | Requieren transacciones y consultas relacionales |
+| Órdenes, inventario, fallos y auditoría | Oracle | Requieren transacciones y consultas relacionales |
 | Eventos ya procesados | Oracle | Deben confirmarse junto con su efecto sobre el inventario |
 | Estado e historial de eventos | DynamoDB | Acceso por clave y muchas escrituras; puede reconstruirse |
+
+## Seguridad
+
+Cada servicio valida los tokens por sí mismo y aplica sus permisos; el gateway de la etapa 4 no los sustituirá. Las personas y los sistemas tienen identidades distintas, y `operations-service` usa la suya para consultar al procesador.
+
+En Oracle, cada servicio tiene su propio usuario. El de `operations-service` no es dueño de sus tablas: puede añadir registros de auditoría, pero no modificarlos ni borrarlos.
 
 ## Cambios respecto a la propuesta inicial
 
@@ -87,4 +94,4 @@ Quedan unos 5,5 GB para los servicios y la observabilidad. El entorno se divide 
 
 ## Decisiones detalladas
 
-Las decisiones de cada etapa, con sus alternativas, están en el `design.md` de su cambio dentro de `openspec/changes/`. La primera es [order-event-backbone](../openspec/changes/archive/2026-12-29-order-event-backbone/design.md).
+Las decisiones de cada etapa, con sus alternativas, están en el `design.md` de su cambio dentro de `openspec/changes/`. Las terminadas son [recovery-and-replay](../openspec/changes/recovery-and-replay/design.md) y [order-event-backbone](../openspec/changes/archive/2026-12-29-order-event-backbone/design.md).
