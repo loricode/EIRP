@@ -1,6 +1,8 @@
 package com.eirp.operations.adapter.messaging;
 
+import com.eirp.operations.adapter.telemetry.Traces;
 import com.eirp.operations.application.FailureIntake;
+import com.eirp.operations.domain.DeadLetter;
 import com.rabbitmq.client.Channel;
 import java.io.IOException;
 import java.time.Duration;
@@ -19,17 +21,21 @@ class DeadLetterListener {
 
     private final DeadLetterReader reader;
     private final FailureIntake intake;
+    private final Traces traces;
 
-    DeadLetterListener(DeadLetterReader reader, FailureIntake intake) {
+    DeadLetterListener(DeadLetterReader reader, FailureIntake intake, Traces traces) {
         this.reader = reader;
         this.intake = intake;
+        this.traces = traces;
     }
 
     @RabbitListener(queues = RabbitTopology.DEAD_LETTER_QUEUE, ackMode = "MANUAL", concurrency = "1")
     void receive(Message message, Channel channel) throws IOException {
         long tag = message.getMessageProperties().getDeliveryTag();
         try {
-            intake.register(reader.read(message));
+            DeadLetter failed = reader.read(message);
+            traces.identifyCurrent(failed.eventId(), failed.correlationId());
+            intake.register(failed);
         } catch (RuntimeException e) {
             log.error("Dead letter not stored, it stays in the queue: {}", e.getMessage());
             pause();

@@ -3,6 +3,8 @@ spring-boot = "4.2.1"
 aws-sdk = "2.61.8"
 json-schema = "3.0.9"
 archunit = "1.5.1"
+datasource-micrometer = "2.3.1"
+opentelemetry-logback = "2.34.0-alpha"
 
 [libraries]
 spring-boot-bom = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "spring-boot" }
@@ -11,6 +13,8 @@ aws-dynamodb = { module = "software.amazon.awssdk:dynamodb" }
 aws-http = { module = "software.amazon.awssdk:url-connection-client" }
 json-schema = { module = "com.networknt:json-schema-validator", version.ref = "json-schema" }
 archunit = { module = "com.tngtech.archunit:archunit", version.ref = "archunit" }
+datasource-micrometer = { module = "net.ttddyy.observation:datasource-micrometer-spring-boot", version.ref = "datasource-micrometer" }
+opentelemetry-logback = { module = "io.opentelemetry.instrumentation:opentelemetry-logback-appender-1.0", version.ref = "opentelemetry-logback" }
 
 [plugins]
 spring-boot = { id = "org.springframework.boot", version.ref = "spring-boot" }

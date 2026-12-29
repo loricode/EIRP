@@ -1,0 +1,949 @@
+{
+ "uid": "eirp",
+ "title": "EIRP: flujo de órdenes",
+ "tags": [
+  "eirp"
+ ],
+ "schemaVersion": 41,
+ "editable": true,
+ "refresh": "10s",
+ "time": {
+  "from": "now-15m",
+  "to": "now"
+ },
+ "timezone": "browser",
+ "templating": {
+  "list": []
+ },
+ "annotations": {
+  "list": []
+ },
+ "panels": [
+  {
+   "id": 1,
+   "type": "row",
+   "title": "Flujo de órdenes",
+   "collapsed": false,
+   "panels": [],
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 24,
+    "h": 1
+   }
+  },
+  {
+   "id": 2,
+   "gridPos": {
+    "x": 0,
+    "y": 1,
+    "w": 8,
+    "h": 8
+   },
+   "type": "timeseries",
+   "title": "Duración de la orden completa",
+   "description": "Desde que se acepta hasta que se decide la reserva, esperas incluidas.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s",
+     "min": 0,
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 0,
+      "showPoints": "never"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "histogram_quantile(0.5, sum by (le) (rate(eirp_order_completion_seconds_bucket{}[1m])))",
+     "legendFormat": "P50",
+     "exemplar": false
+    },
+    {
+     "refId": "B",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "histogram_quantile(0.95, sum by (le) (rate(eirp_order_completion_seconds_bucket{}[1m])))",
+     "legendFormat": "P95",
+     "exemplar": false
+    },
+    {
+     "refId": "C",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "histogram_quantile(0.99, sum by (le) (rate(eirp_order_completion_seconds_bucket{}[1m])))",
+     "legendFormat": "P99",
+     "exemplar": false
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "gridPos": {
+    "x": 8,
+    "y": 1,
+    "w": 8,
+    "h": 8
+   },
+   "type": "timeseries",
+   "title": "Órdenes decididas",
+   "description": "Por resultado.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "ops",
+     "min": 0,
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 0,
+      "showPoints": "never"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (outcome) (rate(eirp_order_completion_seconds_count[1m]))",
+     "legendFormat": "{{outcome}}",
+     "exemplar": false
+    }
+   ]
+  },
+  {
+   "id": 4,
+   "gridPos": {
+    "x": 16,
+    "y": 1,
+    "w": 8,
+    "h": 8
+   },
+   "type": "timeseries",
+   "title": "Decisiones del procesador",
+   "description": "Todo lo que no es Complete es un intento fallido.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "ops",
+     "min": 0,
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 0,
+      "showPoints": "never"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (decision) (rate(eirp_events_handled_total[1m]))",
+     "legendFormat": "{{decision}}",
+     "exemplar": false
+    }
+   ]
+  },
+  {
+   "id": 5,
+   "type": "row",
+   "title": "Peticiones y eventos",
+   "collapsed": false,
+   "panels": [],
+   "gridPos": {
+    "x": 0,
+    "y": 9,
+    "w": 24,
+    "h": 1
+   }
+  },
+  {
+   "id": 6,
+   "gridPos": {
+    "x": 0,
+    "y": 10,
+    "w": 6,
+    "h": 8
+   },
+   "type": "timeseries",
+   "title": "Tráfico HTTP",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "reqps",
+     "min": 0,
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 0,
+      "showPoints": "never"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (service_name) (rate(http_server_requests_seconds_count[1m]))",
+     "legendFormat": "{{service_name}}",
+     "exemplar": false
+    }
+   ]
+  },
+  {
+   "id": 7,
+   "gridPos": {
+    "x": 6,
+    "y": 10,
+    "w": 6,
+    "h": 8
+   },
+   "type": "timeseries",
+   "title": "Errores HTTP",
+   "description": "Respuestas 5xx.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "reqps",
+     "min": 0,
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 0,
+      "showPoints": "never"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (service_name) (rate(http_server_requests_seconds_count{status=~\"5..\"}[1m])) or sum by (service_name) (0 * rate(http_server_requests_seconds_count[1m]))",
+     "legendFormat": "{{service_name}}",
+     "exemplar": false
+    }
+   ]
+  },
+  {
+   "id": 8,
+   "gridPos": {
+    "x": 12,
+    "y": 10,
+    "w": 6,
+    "h": 8
+   },
+   "type": "timeseries",
+   "title": "Latencia de registrar una orden",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s",
+     "min": 0,
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 0,
+      "showPoints": "never"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "histogram_quantile(0.5, sum by (le) (rate(http_server_requests_seconds_bucket{service_name=\"order-service\",method=\"POST\"}[1m])))",
+     "legendFormat": "P50",
+     "exemplar": true
+    },
+    {
+     "refId": "B",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "histogram_quantile(0.95, sum by (le) (rate(http_server_requests_seconds_bucket{service_name=\"order-service\",method=\"POST\"}[1m])))",
+     "legendFormat": "P95",
+     "exemplar": true
+    },
+    {
+     "refId": "C",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "histogram_quantile(0.99, sum by (le) (rate(http_server_requests_seconds_bucket{service_name=\"order-service\",method=\"POST\"}[1m])))",
+     "legendFormat": "P99",
+     "exemplar": true
+    }
+   ]
+  },
+  {
+   "id": 9,
+   "gridPos": {
+    "x": 18,
+    "y": 10,
+    "w": 6,
+    "h": 8
+   },
+   "type": "timeseries",
+   "title": "Procesamiento de un evento",
+   "description": "Un intento, sin contar la espera en la cola.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s",
+     "min": 0,
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 0,
+      "showPoints": "never"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "histogram_quantile(0.5, sum by (le) (rate(spring_rabbit_listener_seconds_bucket{service_name=\"event-processor\"}[1m])))",
+     "legendFormat": "P50",
+     "exemplar": false
+    },
+    {
+     "refId": "B",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "histogram_quantile(0.95, sum by (le) (rate(spring_rabbit_listener_seconds_bucket{service_name=\"event-processor\"}[1m])))",
+     "legendFormat": "P95",
+     "exemplar": false
+    },
+    {
+     "refId": "C",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "histogram_quantile(0.99, sum by (le) (rate(spring_rabbit_listener_seconds_bucket{service_name=\"event-processor\"}[1m])))",
+     "legendFormat": "P99",
+     "exemplar": false
+    }
+   ]
+  },
+  {
+   "id": 10,
+   "type": "row",
+   "title": "Saturación",
+   "collapsed": false,
+   "panels": [],
+   "gridPos": {
+    "x": 0,
+    "y": 18,
+    "w": 24,
+    "h": 1
+   }
+  },
+  {
+   "id": 11,
+   "gridPos": {
+    "x": 0,
+    "y": 19,
+    "w": 6,
+    "h": 8
+   },
+   "type": "timeseries",
+   "title": "Mensajes en cola",
+   "description": "En espera. En la DLQ deberían ser cero.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "min": 0,
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 0,
+      "showPoints": "never"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (queue) (rabbitmq_detailed_queue_messages_ready)",
+     "legendFormat": "{{queue}}",
+     "exemplar": false
+    }
+   ]
+  },
+  {
+   "id": 12,
+   "gridPos": {
+    "x": 6,
+    "y": 19,
+    "w": 6,
+    "h": 8
+   },
+   "type": "timeseries",
+   "title": "Mensajes en proceso",
+   "description": "Entregados y sin confirmar.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "min": 0,
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 0,
+      "showPoints": "never"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (queue) (rabbitmq_detailed_queue_messages_unacked)",
+     "legendFormat": "{{queue}}",
+     "exemplar": false
+    }
+   ]
+  },
+  {
+   "id": 13,
+   "gridPos": {
+    "x": 12,
+    "y": 19,
+    "w": 6,
+    "h": 8
+   },
+   "type": "timeseries",
+   "title": "Eventos sin publicar",
+   "description": "Pendientes en el outbox.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "min": 0,
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 0,
+      "showPoints": "never"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum(max by (service_name) (eirp_outbox_pending))",
+     "legendFormat": "pendientes",
+     "exemplar": false
+    }
+   ]
+  },
+  {
+   "id": 14,
+   "gridPos": {
+    "x": 18,
+    "y": 19,
+    "w": 6,
+    "h": 8
+   },
+   "type": "timeseries",
+   "title": "Antigüedad del más antiguo",
+   "description": "Outbox y reprocesos sin resultado.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "s",
+     "min": 0,
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 0,
+      "showPoints": "never"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "max(eirp_outbox_oldest_age_seconds)",
+     "legendFormat": "outbox",
+     "exemplar": false
+    },
+    {
+     "refId": "B",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "max(eirp_replays_oldest_age_seconds)",
+     "legendFormat": "reproceso",
+     "exemplar": false
+    }
+   ]
+  },
+  {
+   "id": 15,
+   "gridPos": {
+    "x": 0,
+    "y": 27,
+    "w": 6,
+    "h": 8
+   },
+   "type": "timeseries",
+   "title": "Conexiones a Oracle en uso",
+   "description": "Máximo 10 por instancia.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "min": 0,
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 0,
+      "showPoints": "never"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (service_name) (hikaricp_connections_active)",
+     "legendFormat": "{{service_name}}",
+     "exemplar": false
+    }
+   ]
+  },
+  {
+   "id": 16,
+   "gridPos": {
+    "x": 6,
+    "y": 27,
+    "w": 6,
+    "h": 8
+   },
+   "type": "timeseries",
+   "title": "Peticiones esperando conexión",
+   "description": "Por encima de cero, el grupo está agotado.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "min": 0,
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 0,
+      "showPoints": "never"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (service_name) (hikaricp_connections_pending)",
+     "legendFormat": "{{service_name}}",
+     "exemplar": false
+    }
+   ]
+  },
+  {
+   "id": 17,
+   "gridPos": {
+    "x": 12,
+    "y": 27,
+    "w": 6,
+    "h": 8
+   },
+   "type": "timeseries",
+   "title": "Memoria usada por la JVM",
+   "description": "",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "bytes",
+     "min": 0,
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 0,
+      "showPoints": "never"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (service_name) (jvm_memory_used_bytes)",
+     "legendFormat": "{{service_name}}",
+     "exemplar": false
+    }
+   ]
+  },
+  {
+   "id": 18,
+   "gridPos": {
+    "x": 18,
+    "y": 27,
+    "w": 6,
+    "h": 8
+   },
+   "type": "timeseries",
+   "title": "Servicios que envían datos",
+   "description": "Los servicios envían sus métricas: si uno cae, su línea desaparece.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "min": 0,
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 0,
+      "showPoints": "never"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "count by (service_name) (count by (service_name, service_instance_id) (jvm_memory_used_bytes))",
+     "legendFormat": "{{service_name}}",
+     "exemplar": false
+    }
+   ]
+  },
+  {
+   "id": 19,
+   "type": "row",
+   "title": "De la latencia a la causa",
+   "collapsed": false,
+   "panels": [],
+   "gridPos": {
+    "x": 0,
+    "y": 35,
+    "w": 24,
+    "h": 1
+   }
+  },
+  {
+   "id": 20,
+   "gridPos": {
+    "x": 0,
+    "y": 36,
+    "w": 12,
+    "h": 10
+   },
+   "type": "table",
+   "title": "Trazas de más de 250 ms",
+   "description": "Abre una traza y, desde ella, sus logs.",
+   "datasource": {
+    "type": "tempo",
+    "uid": "tempo"
+   },
+   "options": {
+    "showHeader": true
+   },
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": []
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "tempo",
+      "uid": "tempo"
+     },
+     "queryType": "traceql",
+     "query": "{ trace:duration > 250ms }",
+     "limit": 20,
+     "tableType": "traces"
+    }
+   ]
+  },
+  {
+   "id": 21,
+   "gridPos": {
+    "x": 12,
+    "y": 36,
+    "w": 12,
+    "h": 10
+   },
+   "type": "logs",
+   "title": "Avisos y errores",
+   "description": "Cada línea enlaza con su traza.",
+   "datasource": {
+    "type": "loki",
+    "uid": "loki"
+   },
+   "options": {
+    "showTime": true,
+    "sortOrder": "Descending",
+    "wrapLogMessage": true,
+    "enableLogDetails": true
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "loki",
+      "uid": "loki"
+     },
+     "expr": "{service_name=~\"order-service|event-processor|operations-service\"} | severity_text=~\"WARN|ERROR\"",
+     "queryType": "range"
+    }
+   ]
+  }
+ ]
+}

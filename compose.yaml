@@ -88,6 +88,33 @@ services:
       start_period: 90s
       retries: 10
 
+  # Trazas, métricas y logs. Ningún servicio depende de él para arrancar.
+  observability:
+    image: grafana/otel-lgtm:0.44.0
+    command: ["--otelcol-config=/etc/eirp/collector.yaml"]
+    restart: unless-stopped
+    mem_limit: 1280m
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Falta en .env}
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      # Se conserva un día de telemetría.
+      PROMETHEUS_EXTRA_ARGS: --storage.tsdb.retention.time=24h
+      TEMPO_EXTRA_ARGS: -backend-scheduler.provider.work.compaction.block-retention=24h -backend-worker.compaction.block-retention=24h
+      LOKI_EXTRA_ARGS: -compactor.retention-enabled=true -compactor.delete-request-store=filesystem -store.retention=24h
+    # Solo Grafana. La recepción de telemetría queda en la red interna.
+    ports: ["127.0.0.1:${GRAFANA_PORT:-3000}:3000"]
+    volumes:
+      - ./infra/observability/collector.yaml:/etc/eirp/collector.yaml:ro
+      - ./infra/observability/dashboard.json:/etc/eirp/dashboards/eirp.json:ro
+      - ./infra/observability/dashboards.yaml:/otel-lgtm/grafana/conf/provisioning/dashboards/eirp.yaml:ro
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/ready"]
+      interval: 5s
+      timeout: 3s
+      start_period: 60s
+      retries: 10
+
   order-service:
     <<: *service
     image: eirp/order-service:local
@@ -95,6 +122,8 @@ services:
     environment:
       <<: *tokens
       SERVER_PORT: 8081
+      TELEMETRY_URL: http://observability:4318
+      TELEMETRY_ENABLED: ${TELEMETRY_ENABLED:-true}
       ORDERS_DB_URL: jdbc:oracle:thin:@//oracle:1521/FREEPDB1
       ORDERS_DB_PASSWORD: ${ORDERS_DB_PASSWORD}
       RABBITMQ_HOST: rabbitmq
@@ -112,6 +141,8 @@ services:
     environment:
       <<: *tokens
       SERVER_PORT: 8082
+      TELEMETRY_URL: http://observability:4318
+      TELEMETRY_ENABLED: ${TELEMETRY_ENABLED:-true}
       FULFILLMENT_DB_URL: jdbc:oracle:thin:@//oracle:1521/FREEPDB1
       FULFILLMENT_DB_PASSWORD: ${FULFILLMENT_DB_PASSWORD}
       RABBITMQ_HOST: rabbitmq
@@ -132,6 +163,8 @@ services:
     environment:
       <<: *tokens
       SERVER_PORT: 8083
+      TELEMETRY_URL: http://observability:4318
+      TELEMETRY_ENABLED: ${TELEMETRY_ENABLED:-true}
       OPERATIONS_DB_URL: jdbc:oracle:thin:@//oracle:1521/FREEPDB1
       OPERATIONS_DB_PASSWORD: ${OPERATIONS_DB_PASSWORD}
       OPERATIONS_OWNER_DB_PASSWORD: ${OPERATIONS_OWNER_DB_PASSWORD}

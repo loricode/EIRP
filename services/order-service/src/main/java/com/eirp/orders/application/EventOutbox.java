@@ -16,5 +16,7 @@ public interface EventOutbox {
 
     void markFailed(UUID eventId, String error);
 
-    record PendingEvent(UUID eventId, String correlationId, String routingKey, String payload) {}
+    /** {@code traceContext} permite continuar la traza de la petición original; puede ser nulo. */
+    record PendingEvent(
+            UUID eventId, String correlationId, String routingKey, String payload, String traceContext) {}
 }

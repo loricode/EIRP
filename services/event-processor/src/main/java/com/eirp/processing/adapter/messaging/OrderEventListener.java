@@ -1,6 +1,7 @@
 package com.eirp.processing.adapter.messaging;
 
 import com.eirp.processing.adapter.messaging.EventContract.ViolationException;
+import com.eirp.processing.adapter.telemetry.Traces;
 import com.eirp.processing.application.Decision;
 import com.eirp.processing.application.EventProcessing;
 import com.eirp.processing.domain.Delivery;
@@ -30,6 +31,7 @@ class OrderEventListener {
     private final EventProcessing processing;
     private final MessageForwarder forwarder;
     private final MeterRegistry metrics;
+    private final Traces traces;
     private final int postponeLevel;
 
     OrderEventListener(
@@ -37,11 +39,13 @@ class OrderEventListener {
             EventProcessing processing,
             MessageForwarder forwarder,
             MeterRegistry metrics,
+            Traces traces,
             @Value("${eirp.retry.postpone-level}") int postponeLevel) {
         this.contract = contract;
         this.processing = processing;
         this.forwarder = forwarder;
         this.metrics = metrics;
+        this.traces = traces;
         this.postponeLevel = postponeLevel;
     }
 
@@ -51,11 +55,15 @@ class OrderEventListener {
         try {
             Decision decision = decide(message);
             settle(message, decision);
+            if (!(decision instanceof Decision.Complete)) {
+                traces.fail(decision.getClass().getSimpleName());
+            }
             metrics.counter("eirp.events.handled", "decision", decision.getClass().getSimpleName()).increment();
         } catch (RuntimeException e) {
             // Ni siquiera se pudo reenviar. Vuelve a la cola con reject y no con nack: RabbitMQ solo cuenta
             // el primero, y sin ese contador el mensaje podría girar sin fin.
             log.error("Message {} returned to the queue", message.getMessageProperties().getMessageId(), e);
+            traces.fail("ReturnedToQueue");
             channel.basicReject(tag, true);
             return;
         }
@@ -65,8 +73,10 @@ class OrderEventListener {
     private Decision decide(Message message) {
         Delivery delivery = new Delivery(
                 intHeader(message, REPLAY_HEADER, 0), Math.max(1, intHeader(message, ATTEMPT_HEADER, 1)));
+        traces.attempt(delivery.replay(), delivery.attempt());
         try {
             OrderAccepted event = contract.read(message.getBody());
+            traces.identify(event.eventId(), event.correlationId());
             int returned = intHeader(message, MessageForwarder.DELIVERY_COUNT, 0);
             if (returned >= RabbitTopology.DELIVERY_LIMIT) {
                 // Última entrega antes de que RabbitMQ lo aparte por su cuenta, sin dejar constancia del estado.
@@ -78,6 +88,7 @@ class OrderEventListener {
             }
             return processing.process(event, delivery);
         } catch (ViolationException e) {
+            traces.identify(e.eventId(), e.correlationId());
             return processing.reject(e.eventId(), e.correlationId(), delivery, e.getMessage());
         }
     }

@@ -1,7 +1,9 @@
 package com.eirp.orders.adapter.messaging;
 
+import com.eirp.orders.adapter.telemetry.Traces;
 import com.eirp.orders.application.EventOutbox.PendingEvent;
 import com.eirp.orders.application.EventPublisher;
+import io.micrometer.tracing.Span;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -24,26 +26,33 @@ class RabbitEventPublisher implements EventPublisher {
     private static final Duration CONFIRM_TIMEOUT = Duration.ofSeconds(5);
 
     private final RabbitTemplate rabbit;
+    private final Traces traces;
 
-    RabbitEventPublisher(RabbitTemplate rabbit) {
+    RabbitEventPublisher(RabbitTemplate rabbit, Traces traces) {
         this.rabbit = rabbit;
+        this.traces = traces;
     }
 
     @Override
     public List<Result> publish(List<PendingEvent> events) {
         List<Result> results = new ArrayList<>();
         List<CorrelationData> sent = new ArrayList<>();
+        List<Span> spans = new ArrayList<>();
         String connectionError = null;
         for (PendingEvent event : events) {
             if (connectionError == null) {
                 CorrelationData confirmation = new CorrelationData(event.eventId().toString());
+                Span span = traces.start("outbox publish", event.traceContext());
+                Traces.identify(span, event.eventId(), event.correlationId());
                 try {
-                    rabbit.send(EXCHANGE, event.routingKey(), toMessage(event), confirmation);
+                    traces.run(span, () -> rabbit.send(EXCHANGE, event.routingKey(), toMessage(event), confirmation));
                     sent.add(confirmation);
+                    spans.add(span);
                     continue;
                 } catch (AmqpException e) {
                     // Sin conexión no tiene sentido probar el resto del lote.
                     connectionError = "Broker unavailable: " + e.getMessage();
+                    Traces.finish(span, connectionError);
                 }
             }
             results.add(new Result(event.eventId(), connectionError));
@@ -51,7 +60,9 @@ class RabbitEventPublisher implements EventPublisher {
 
         long deadline = System.nanoTime() + CONFIRM_TIMEOUT.toNanos();
         for (int i = 0; i < sent.size(); i++) {
-            results.add(new Result(events.get(i).eventId(), awaitConfirmation(sent.get(i), deadline)));
+            String error = awaitConfirmation(sent.get(i), deadline);
+            Traces.finish(spans.get(i), error);
+            results.add(new Result(events.get(i).eventId(), error));
         }
         return results;
     }

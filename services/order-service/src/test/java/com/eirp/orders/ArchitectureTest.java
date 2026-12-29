@@ -26,7 +26,8 @@ class ArchitectureTest {
         noClasses().that().resideInAPackage(ROOT + ".application..")
                 .should().dependOnClassesThat().resideInAnyPackage(
                         ROOT + ".adapter..", "org.springframework.jdbc..", "org.springframework.amqp..",
-                        "org.springframework.web..", "java.sql..", "software.amazon..", "com.rabbitmq..")
+                        "org.springframework.web..", "java.sql..", "software.amazon..", "com.rabbitmq..",
+                        "io.micrometer..", "io.opentelemetry..")
                 .check(CLASSES);
     }
 }

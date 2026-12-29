@@ -48,6 +48,18 @@ class EventContractTest {
                 .isNotNull();
     }
 
+    @Test
+    void rejectsDatesThatDoNotExist() throws Exception {
+        String body = new String(example("valid"), StandardCharsets.UTF_8)
+                .replaceFirst("\"occurredAt\": *\"[^\"]+\"", "\"occurredAt\": \"2026-02-30T10:00:00Z\"");
+
+        ViolationException violation = catchThrowableOfType(
+                ViolationException.class, () -> contract.read(body.getBytes(StandardCharsets.UTF_8)));
+
+        assertThat(violation).hasMessage("Contract violation: occurredAt is not a real date");
+        assertThat(violation.eventId()).isNotNull();
+    }
+
     private static byte[] example(String name) throws IOException {
         try (InputStream file = EventContractTest.class.getResourceAsStream("/contracts/examples/" + name + ".json")) {
             return file.readAllBytes();

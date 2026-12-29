@@ -91,7 +91,7 @@ El colector lee las métricas de RabbitMQ por la red interna, con el detalle de 
 
 - **Un contenedor por componente**: más parecido a producción, pero son cinco configuraciones y más memoria para el mismo aprendizaje. Los servicios solo conocen una dirección OTLP, así que cambiarlo no les afecta.
 
-La imagen permite entrar como administrador sin contraseña: se desactiva y se usa `GRAFANA_ADMIN_PASSWORD`. Solo se publica el puerto de Grafana, en `127.0.0.1`. Los datos no tienen volumen propio: se conservan al detener el contenedor y se pierden al recrearlo.
+La imagen permite entrar como administrador sin contraseña: se desactiva y se usa `GRAFANA_ADMIN_PASSWORD`. Solo se publica el puerto de Grafana, en `127.0.0.1`. Si agota su memoria, se reinicia solo sin afectar a los servicios. Los datos no tienen volumen propio: se conservan al detener el contenedor y se pierden al recrearlo.
 
 ### 9. La telemetría se descarta antes que el negocio
 
@@ -104,6 +104,10 @@ Las consultas SQL se registran con sus `?`, sin valores. No se añaden cabeceras
 ### 11. Muestreo completo
 
 En local se guardan todas las trazas. En producción sería caro: lo adecuado es decidir en el colector, cuando la traza ha terminado, y conservar las lentas y las fallidas. Elegir al principio perdería casi todos los fallos, que son pocos.
+
+### 12. Indicadores que consultan la base de datos
+
+Los eventos pendientes y los fallos abiertos se cuentan en Oracle al publicar las métricas. Con Oracle colgado, esa consulta retendría la publicación de todas las demás. Se espera 2 segundos como máximo; después, el valor se da por desconocido y no se lanza otra consulta hasta que termine la anterior.
 
 ## Qué ocurre si un proceso cae
 

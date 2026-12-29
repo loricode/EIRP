@@ -1,8 +1,10 @@
 package com.eirp.orders.adapter.persistence;
 
+import com.eirp.orders.adapter.telemetry.Traces;
 import com.eirp.orders.application.EventOutbox;
 import com.eirp.orders.domain.Order;
 import com.eirp.orders.domain.OrderLine;
+import java.sql.Types;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -22,24 +24,27 @@ class JdbcEventOutbox implements EventOutbox {
     private final JdbcClient jdbc;
     private final JsonMapper json;
     private final Clock clock;
+    private final Traces traces;
 
-    JdbcEventOutbox(JdbcClient jdbc, JsonMapper json, Clock clock) {
+    JdbcEventOutbox(JdbcClient jdbc, JsonMapper json, Clock clock, Traces traces) {
         this.jdbc = jdbc;
         this.json = json;
         this.clock = clock;
+        this.traces = traces;
     }
 
     @Override
     public void append(Order order) {
         jdbc.sql("""
-                INSERT INTO outbox_event (event_id, correlation_id, routing_key, payload, created_at)
-                VALUES (:eventId, :correlationId, :routingKey, :payload, :createdAt)
+                INSERT INTO outbox_event (event_id, correlation_id, routing_key, payload, created_at, trace_context)
+                VALUES (:eventId, :correlationId, :routingKey, :payload, :createdAt, :traceContext)
                 """)
                 .param("eventId", order.eventId().toString())
                 .param("correlationId", order.correlationId())
                 .param("routingKey", ROUTING_KEY)
                 .param("payload", json.writeValueAsString(OrderAcceptedV1.from(order)))
                 .param("createdAt", LocalDateTime.ofInstant(order.acceptedAt(), ZoneOffset.UTC))
+                .param("traceContext", traces.currentContext(), Types.VARCHAR)
                 .update();
     }
 
@@ -48,7 +53,7 @@ class JdbcEventOutbox implements EventOutbox {
         // Oracle no admite FETCH FIRST con FOR UPDATE, y ROWNUM cuenta también las filas bloqueadas.
         // Las filas se bloquean al leerlas, así que limitar la lectura limita también los bloqueos.
         return jdbc.sql("""
-                SELECT event_id, correlation_id, routing_key, payload
+                SELECT event_id, correlation_id, routing_key, payload, trace_context
                 FROM outbox_event
                 WHERE pending_since IS NOT NULL
                 ORDER BY pending_since
@@ -60,7 +65,8 @@ class JdbcEventOutbox implements EventOutbox {
                         UUID.fromString(rs.getString("event_id")),
                         rs.getString("correlation_id"),
                         rs.getString("routing_key"),
-                        rs.getString("payload")))
+                        rs.getString("payload"),
+                        rs.getString("trace_context")))
                 .list();
     }
 
