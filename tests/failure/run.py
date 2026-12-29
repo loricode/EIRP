@@ -155,18 +155,22 @@ def scenario_rabbitmq():
 
 
 def scenario_processor():
-    """Procesador detenido a la fuerza tres veces mientras trabaja."""
-    before = stock()
-    with ThreadPoolExecutor(1) as pool:
-        placing = pool.submit(place_orders, 300)
-        for _ in range(3):
-            time.sleep(1.5)
-            compose("kill", "event-processor")
-            compose("start", "event-processor")
-            wait_until("procesador disponible", lambda: healthy(EVENTS))
-        events = placing.result()
+    """Procesador detenido a la fuerza tres veces, siempre con trabajo a medias."""
+    total, before = 600, stock()
+    compose("kill", "event-processor")
+    events = place_orders(total)
+    wait_until("eventos publicados", lambda: metric("eirp_outbox_pending") == 0)
+    done = 0
+    for crash in range(1, 4):
+        compose("start", "event-processor")
+        wait_until("el procesador avanza", lambda: before - stock() > done)
+        compose("kill", "event-processor")
+        done = before - stock()
+        # Sin esto la prueba podría pasar sin haber interrumpido nada.
+        expect(done < total, True, f"caída {crash} con {done} de {total} eventos aplicados, quedan pendientes")
+    compose("start", "event-processor")
     wait_status(events, "PROCESSED", 120)
-    expect(before - stock(), 300, "unidades descontadas")
+    expect(before - stock(), total, "unidades descontadas")
 
 
 def scenario_oracle():

@@ -65,7 +65,7 @@ La transacción inserta primero `processed_event(event_id)` y después descuenta
 
 Registrar los duplicados en DynamoDB parece natural por su rapidez, pero no es correcto: una caída entre DynamoDB y Oracle dejaría un evento marcado como procesado sin reserva, o una reserva sin marca. DynamoDB guarda solo el estado consultable, que puede reconstruirse.
 
-El descuento usa `UPDATE ... SET available = available - :n WHERE sku = :sku AND available >= :n`, con los SKU ordenados para evitar interbloqueos.
+Antes de decidir, la transacción bloquea las existencias con `SELECT ... FOR UPDATE`, SKU por SKU y siempre en el mismo orden, lo que evita interbloqueos. Con esos datos el dominio decide si la orden cabe completa. Un `UPDATE` condicionado a tener existencias sería más corto, pero dejaría la regla dentro del SQL y obligaría a deshacer las líneas ya descontadas al rechazar.
 
 ### 5. Reintentos con colas de espera
 
@@ -76,6 +76,8 @@ Cada nivel de espera (5 s, 30 s y 120 s) tiene su cola con TTL, que al vencer de
 - **Plugin de mensajes diferidos**: añade una dependencia que no todos los servicios gestionados ofrecen.
 
 La cola principal es de tipo *quorum* con `x-delivery-limit` de 5. Protege del mensaje que tumba al proceso antes de que este pueda contar el intento.
+
+Todas las colas que apartan mensajes son *quorum* con `x-dead-letter-strategy: at-least-once`. Con la estrategia por defecto, un mensaje podría perderse al pasar de una cola a otra.
 
 ### 6. Tres clases de fallo
 
@@ -110,7 +112,7 @@ Cada servicio se organiza en `domain`, `application` y `adapter`. Una prueba con
 
 ### 10. Versiones
 
-Java 21, Spring Boot 4.2.1, Gradle 9.9.4 y Testcontainers 2.0.5. Spring Cloud no interviene hasta la etapa del gateway. Gradle no está instalado en el equipo: el wrapper se genera una vez con su imagen de Docker.
+Java 21, Spring Boot 4.2.1, Gradle 9.9.4 y Testcontainers 2.0.5. Spring Cloud no interviene hasta la etapa del gateway. Gradle no está instalado en el equipo: el wrapper se generó una vez con la distribución oficial, comprobando su suma SHA-256.
 
 ## Risks / Trade-offs
 

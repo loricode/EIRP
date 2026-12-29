@@ -57,11 +57,11 @@ El sistema SHALL enviar a la DLQ, conservando el mensaje original, los eventos q
 El sistema SHALL permitir consultar por `eventId` el estado actual, el identificador de correlación, el número de intentos y el historial con fecha y motivo de cada cambio de estado.
 
 #### Scenario: Evento conocido
-- **WHEN** se consulta un evento que el procesador ya recibió
+- **WHEN** se consulta un evento cuyo primer intento ya terminó
 - **THEN** el sistema responde 200 con su estado e historial en orden cronológico
 
 #### Scenario: Evento desconocido
-- **WHEN** se consulta un `eventId` que el procesador no ha recibido
+- **WHEN** se consulta un `eventId` sin ningún intento terminado
 - **THEN** el sistema responde 404
 
 #### Scenario: Almacén de estados no disponible
