@@ -1,0 +1,67 @@
+## MODIFIED Requirements
+
+### Requirement: Autenticación obligatoria
+Todas las API SHALL exigir un token vigente, firmado por el servidor de identidad y emitido para EIRP. Solo la comprobación de salud SHALL ser pública. La recepción de alertas SHALL exigir una credencial propia, que no dependa del servidor de identidad ni sirva para ninguna otra operación.
+
+#### Scenario: Sin token o con uno inválido
+- **WHEN** llega una petición sin token, con uno caducado, con una firma incorrecta o emitido para otro sistema
+- **THEN** el sistema responde 401 y no ejecuta la operación
+
+#### Scenario: Comprobación de salud
+- **WHEN** se consulta la salud de un servicio sin token
+- **THEN** el servicio responde si está disponible, sin detalles internos
+
+#### Scenario: Alerta con el servidor de identidad caído
+- **WHEN** el servidor de identidad lleva caído más de lo que dura un token
+- **THEN** las alertas se siguen recibiendo, incluida la de su propia caída
+
+#### Scenario: Credencial de alertas en otra API
+- **WHEN** se usa la credencial de alertas para consultar o cambiar incidentes
+- **THEN** el sistema responde 401
+
+#### Scenario: Alerta falsa
+- **WHEN** alguien envía una alerta sin esa credencial
+- **THEN** recibe 401 y no se abre ningún incidente
+
+### Requirement: Permisos por función
+El sistema SHALL aplicar estos permisos y responder 403 cuando falte el necesario:
+
+| Permiso | Permite |
+| --- | --- |
+| `orders:write` | Registrar órdenes y consultar las propias |
+| `events:read` | Consultar el estado de los eventos |
+| `failures:read` | Listar fallos y ver su detalle, sin el mensaje original |
+| `failures:operate` | Ver el mensaje original, reprocesar y descartar |
+| `incidents:read` | Listar incidentes y ver su detalle |
+| `incidents:operate` | Hacerse cargo de incidentes y cerrarlos |
+| `catalog:read` | Consultar el catálogo y el análisis de impacto |
+| `audit:read` | Consultar la auditoría |
+| `metrics:read` | Consultar las métricas y la versión de un servicio |
+| `config:refresh` | Aplicar cambios de configuración en el gateway |
+
+#### Scenario: Permiso insuficiente
+- **WHEN** un usuario con solo `failures:read` intenta reprocesar un fallo
+- **THEN** el sistema responde 403 y el fallo no cambia
+
+#### Scenario: Incidente sin permiso para atenderlo
+- **WHEN** un usuario con solo `incidents:read` intenta hacerse cargo de un incidente
+- **THEN** el sistema responde 403 y el incidente no cambia
+
+#### Scenario: Funciones separadas
+- **WHEN** un operador sin `audit:read` consulta la auditoría
+- **THEN** el sistema responde 403
+
+#### Scenario: Configuración protegida
+- **WHEN** un operador sin `config:refresh` intenta aplicar un cambio de configuración
+- **THEN** el sistema responde 403 y los límites no cambian
+
+### Requirement: Servicios no expuestos
+Los servicios SHALL ser accesibles desde fuera solo a través del gateway. La recepción de alertas MUST NOT ser accesible desde el gateway.
+
+#### Scenario: Acceso directo
+- **WHEN** un cliente externo intenta conectarse a `order-service`, `event-processor`, `operations-service` o al servidor de configuración
+- **THEN** no encuentra ningún puerto publicado
+
+#### Scenario: Alerta enviada desde fuera
+- **WHEN** un cliente externo envía una alerta a través del gateway
+- **THEN** recibe 404 aunque presente la credencial correcta
