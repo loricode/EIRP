@@ -1,0 +1,206 @@
+# Reglas de alerta y su entrega a operations-service. Grafana las lee al arrancar.
+apiVersion: 1
+
+contactPoints:
+  - orgId: 1
+    name: operations-service
+    receivers:
+      - uid: operations-service
+        type: webhook
+        settings:
+          url: http://operations-service:8083/internal/alerts
+          httpMethod: POST
+          # Una contraseña y no un token: con Keycloak caído también deben llegar.
+          username: grafana
+          password: $ALERTS_PASSWORD
+
+policies:
+  - orgId: 1
+    receiver: operations-service
+    group_by: [alertname, component]
+    group_wait: 1s
+    # Cada cuánto se reintenta una entrega fallida.
+    group_interval: 10s
+    # operations-service da por terminada una alerta que deja de repetirse (eirp.incidents.silence).
+    repeat_interval: 1m
+
+groups:
+  - orgId: 1
+    name: eirp
+    folder: EIRP
+    interval: 10s
+    rules:
+      # keepFiringFor: si el receptor no puede guardar la alerta mientras dura el problema, le da tiempo a hacerlo
+      # al volver. KeepLast: que falten datos no significa que el problema haya terminado.
+      # NaN (salud desconocida) no cumple la condición.
+      - uid: component-down
+        title: ComponentDown
+        condition: C
+        for: 20s
+        keepFiringFor: 1m
+        noDataState: KeepLast
+        execErrState: KeepLast
+        labels: { severity: critical }
+        annotations: { summary: 'Component not answering for more than 20 s' }
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: 'min by (component) (eirp_component_up)'
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: lt, params: [1] } }] }
+
+      # Es quien mide la salud de los demás: su caída se nota porque deja de enviar. Sin datos previos no hay alerta.
+      - uid: operations-service-down
+        title: OperationsServiceDown
+        condition: C
+        for: 20s
+        keepFiringFor: 1m
+        noDataState: KeepLast
+        execErrState: KeepLast
+        labels: { severity: critical }
+        annotations: { summary: 'operations-service has stopped reporting' }
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: 'label_replace(count(count_over_time(eirp_component_up[30s])) or 0 * count(count_over_time(eirp_component_up[5m])), "component", "operations-service", "", "")'
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: lt, params: [1] } }] }
+
+      # Con menos de 20 peticiones por minuto, un solo fallo ya sería un porcentaje alto: vale 0.
+      - uid: high-error-rate
+        title: HighErrorRate
+        condition: C
+        for: 1m
+        keepFiringFor: 1m
+        noDataState: KeepLast
+        execErrState: KeepLast
+        labels: { severity: critical }
+        annotations: { summary: '{{ printf "%.0f" $values.A.Value }} % of the requests are failing' }
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: 'label_join(100 * sum by (service_name) (increase(http_server_requests_seconds_count{status=~"5.."}[1m])) / clamp_min(sum by (service_name) (increase(http_server_requests_seconds_count[1m])), 1) * (sum by (service_name) (increase(http_server_requests_seconds_count[1m])) >= bool 20) or 0 * sum by (service_name) (http_server_requests_seconds_count), "component", "", "service_name")'
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [5] } }] }
+
+      # Abierto alterna con probando mientras dura el problema: se mira el último medio minuto.
+      - uid: circuit-open
+        title: CircuitOpen
+        condition: C
+        for: 0s
+        keepFiringFor: 1m
+        noDataState: KeepLast
+        execErrState: KeepLast
+        labels: { severity: critical }
+        annotations: { summary: 'The gateway has stopped calling this service' }
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: 'label_join(max by (name) (max_over_time(resilience4j_circuitbreaker_state{state="open"}[30s])), "component", "", "name")'
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [0] } }] }
+
+      # El filtro >= 0 descarta NaN: si Oracle no contesta no se sabe, y la alerta conserva su estado.
+      - uid: outbox-delayed
+        title: OutboxDelayed
+        condition: C
+        for: 0s
+        keepFiringFor: 1m
+        noDataState: KeepLast
+        execErrState: KeepLast
+        labels: { severity: warning }
+        annotations: { summary: 'The oldest unpublished event has been waiting for {{ printf "%.0f" $values.A.Value }} s' }
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: 'label_replace(max(eirp_outbox_oldest_age_seconds >= 0), "component", "order-service", "", "")'
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [60] } }] }
+
+      - uid: failures-pending
+        title: FailuresPending
+        condition: C
+        for: 0s
+        keepFiringFor: 1m
+        noDataState: KeepLast
+        execErrState: KeepLast
+        labels: { severity: warning }
+        annotations: { summary: '{{ printf "%.0f" $values.A.Value }} failed events waiting for a decision' }
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: 'label_replace(max(eirp_failures_open >= 0), "component", "event-processor", "", "")'
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [0] } }] }
+
+      - uid: queue-backlog
+        title: QueueBacklog
+        condition: C
+        for: 1m
+        keepFiringFor: 1m
+        noDataState: KeepLast
+        execErrState: KeepLast
+        labels: { severity: warning }
+        annotations: { summary: '{{ printf "%.0f" $values.A.Value }} messages waiting to be processed' }
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: 'label_replace(sum(rabbitmq_detailed_queue_messages_ready{queue="order-events.process"}), "component", "event-processor", "", "")'
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [100] } }] }
+
+      # Señal de vigilancia. Recorre todo el camino: si faltan métricas o falla Prometheus, también deja de llegar.
+      - uid: watchdog
+        title: Watchdog
+        condition: C
+        for: 0s
+        noDataState: OK
+        execErrState: OK
+        labels: { severity: warning }
+        annotations: { summary: 'Always active: it proves that alerts arrive' }
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: 'label_replace(count(count_over_time(eirp_component_up[1m])), "component", "observability", "", "")'
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [0] } }] }

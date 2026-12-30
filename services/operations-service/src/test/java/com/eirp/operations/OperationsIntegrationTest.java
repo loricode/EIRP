@@ -70,7 +70,9 @@ import org.testcontainers.utility.MountableFile;
 @AutoConfigureMockMvc
 @AutoConfigureTracing
 @Import(RecordedSpans.class)
-@SpringBootTest(properties = {"eirp.replay.enabled=false", "TELEMETRY_ENABLED=false"})
+@SpringBootTest(properties = {
+    "eirp.replay.enabled=false", "eirp.catalog.enabled=false", "eirp.incidents.enabled=false", "TELEMETRY_ENABLED=false"
+})
 class OperationsIntegrationTest {
 
     private static final String DLQ = "order-events.dlq";

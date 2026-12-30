@@ -87,7 +87,7 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,prometheus,metrics
+        include: health,info,prometheus,metrics
   health:
     config:
       # Que falte config-server no es un fallo del servicio.
@@ -113,7 +113,7 @@ eirp:
         paths: ["/api/v1/events/**"]
       operations-service:
         url: ${OPERATIONS_SERVICE_URL:http://localhost:8083}
-        paths: ["/api/v1/failures", "/api/v1/failures/**", "/api/v1/audit"]
+        paths: ["/api/v1/failures", "/api/v1/failures/**", "/api/v1/audit", "/api/v1/incidents", "/api/v1/incidents/**", "/api/v1/catalog/**"]
     max-concurrent-calls: 50
     max-body-size: 256KB
     upload-timeout: 5s

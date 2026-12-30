@@ -2,9 +2,6 @@ package com.eirp.operations.adapter;
 
 import com.eirp.operations.application.ReplayRelay;
 import com.eirp.operations.application.ReplayTracking;
-import java.time.Duration;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -14,8 +11,6 @@ import org.springframework.stereotype.Component;
 @Component
 @ConditionalOnBooleanProperty(name = "eirp.replay.enabled", matchIfMissing = true)
 class ReplayScheduler {
-
-    private static final Logger log = LoggerFactory.getLogger(ReplayScheduler.class);
 
     private final ReplayRelay relay;
     private final ReplayTracking tracking;
@@ -49,32 +44,5 @@ class ReplayScheduler {
                 // Puede haber más por resolver.
             }
         });
-    }
-
-    /** Tras cada fallo espera más, hasta un máximo. */
-    private static final class Backoff {
-
-        private static final Duration FIRST = Duration.ofSeconds(1);
-        private static final Duration MAX = Duration.ofSeconds(15);
-
-        private Duration current = Duration.ZERO;
-        private long resumeAt = System.nanoTime();
-
-        void run(String failure, Runnable work) {
-            if (System.nanoTime() - resumeAt < 0) {
-                return;
-            }
-            try {
-                work.run();
-                current = Duration.ZERO;
-            } catch (RuntimeException e) {
-                current = current.isZero() ? FIRST : current.multipliedBy(2);
-                if (current.compareTo(MAX) > 0) {
-                    current = MAX;
-                }
-                resumeAt = System.nanoTime() + current.toNanos();
-                log.error("{}: {}. Retrying in {} s", failure, e.getMessage(), current.toSeconds());
-            }
-        }
     }
 }

@@ -64,7 +64,7 @@ flowchart LR
 
 | Dato | Almacén | Motivo |
 | --- | --- | --- |
-| Órdenes, inventario, fallos y auditoría | Oracle | Requieren transacciones y consultas relacionales |
+| Órdenes, inventario, fallos, incidentes y auditoría | Oracle | Requieren transacciones y consultas relacionales |
 | Eventos ya procesados | Oracle | Deben confirmarse junto con su efecto sobre el inventario |
 | Estado e historial de eventos | DynamoDB | Acceso por clave y muchas escrituras; puede reconstruirse |
 
@@ -96,10 +96,20 @@ Los plazos están encadenados: dentro de los servicios, cada espera termina ante
 
 `config-server` entrega los valores de `config/`. Es opcional: si no responde, cada servicio arranca con los que incluye su versión, y el panel lo indica.
 
+## Alertas, incidentes y catálogo
+
+`operations-service` comprueba cada 10 segundos si responde cada componente y lo publica como métrica. Grafana evalúa las reglas de `infra/observability/alerts.yaml` y entrega las alertas activas, que `operations-service` agrupa en un incidente por componente.
+
+Una alerta termina cuando deja de repetirse, siempre que siga llegando una señal que está siempre activa. Si falta esa señal, no se sabe nada, y eso también abre un incidente. Las alertas se entregan con una contraseña propia, no con un token, para que lleguen aunque Keycloak esté caído.
+
+El catálogo es el archivo `catalog/components.yaml`: responsable, guía de actuación y dependencias de cada componente. Con él se calcula a quién afecta una caída.
+
+Dentro de `operations-service`, los incidentes usan el catálogo y los fallos, y nunca al revés. Una prueba lo comprueba.
+
 ## Límite de memoria
 
-Docker dispone de unos 7,6 GB y el entorno completo ocupa unos 5,1 GB; el desglose está en el [README](../README.md#memoria). El entorno se divide en perfiles de Compose cuando una etapa no necesite todos los componentes. Los contenedores de otros proyectos deben estar detenidos.
+Docker dispone de unos 7,6 GB y el entorno completo ocupa unos 5,2 GB; el desglose está en el [README](../README.md#memoria). El entorno se divide en perfiles de Compose cuando una etapa no necesite todos los componentes. Los contenedores de otros proyectos deben estar detenidos.
 
 ## Decisiones detalladas
 
-Las decisiones de cada etapa, con sus alternativas, están en el `design.md` de su cambio dentro de `openspec/changes/`. Las terminadas son [edge-and-resilience](../openspec/changes/archive/2026-12-29-edge-and-resilience/design.md), [observability](../openspec/changes/archive/2026-12-29-observability/design.md), [recovery-and-replay](../openspec/changes/archive/2026-12-29-recovery-and-replay/design.md) y [order-event-backbone](../openspec/changes/archive/2026-12-29-order-event-backbone/design.md).
+Las decisiones de cada etapa, con sus alternativas, están en el `design.md` de su cambio dentro de `openspec/changes/`. Las archivadas son [incidents-and-catalog](../openspec/changes/archive/2026-12-30-incidents-and-catalog/design.md), [edge-and-resilience](../openspec/changes/archive/2026-12-29-edge-and-resilience/design.md), [observability](../openspec/changes/archive/2026-12-29-observability/design.md), [recovery-and-replay](../openspec/changes/archive/2026-12-29-recovery-and-replay/design.md) y [order-event-backbone](../openspec/changes/archive/2026-12-29-order-event-backbone/design.md).

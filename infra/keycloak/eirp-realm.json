@@ -19,6 +19,15 @@
         "name": "failures:operate"
       },
       {
+        "name": "incidents:read"
+      },
+      {
+        "name": "incidents:operate"
+      },
+      {
+        "name": "catalog:read"
+      },
+      {
         "name": "audit:read"
       },
       {
@@ -125,7 +134,7 @@
     },
     {
       "clientId": "operations-service",
-      "description": "Consulta el resultado de los reprocesos",
+      "description": "Consulta el resultado de los reprocesos y la version de los servicios",
       "enabled": true,
       "publicClient": false,
       "secret": "${OPERATIONS_CLIENT_SECRET}",
@@ -168,7 +177,10 @@
       "realmRoles": [
         "failures:read",
         "failures:operate",
-        "events:read"
+        "events:read",
+        "incidents:read",
+        "incidents:operate",
+        "catalog:read"
       ]
     },
     {
@@ -187,7 +199,9 @@
       ],
       "realmRoles": [
         "failures:read",
-        "events:read"
+        "events:read",
+        "incidents:read",
+        "catalog:read"
       ]
     },
     {
@@ -255,7 +269,8 @@
       "enabled": true,
       "serviceAccountClientId": "operations-service",
       "realmRoles": [
-        "events:read"
+        "events:read",
+        "metrics:read"
       ]
     }
   ]

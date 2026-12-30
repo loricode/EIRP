@@ -20,8 +20,9 @@ class AuditController {
     @GetMapping("/api/v1/audit")
     Page<Entry> list(
             @RequestParam(required = false) UUID failureId,
+            @RequestParam(required = false) UUID incidentId,
             @RequestParam(required = false) Long before,
             @RequestParam(defaultValue = "50") int limit) {
-        return audit.list(failureId, before, Requests.pageSize(limit));
+        return audit.list(failureId, incidentId, before, Requests.pageSize(limit));
     }
 }

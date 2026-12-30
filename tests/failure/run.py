@@ -10,6 +10,8 @@ biblioteca estándar de Python.
 """
 import argparse
 import base64
+import calendar
+import ctypes
 import json
 import os
 import pathlib
@@ -45,7 +47,7 @@ ENV = {
     "KEYCLOAK_ADMIN_PASSWORD": "failure7", "DEMO_USER_PASSWORD": "failure8", "DEMO_CLIENT_SECRET": "failure9",
     "OPERATIONS_CLIENT_SECRET": "failure10", "GRAFANA_ADMIN_PASSWORD": "failure11", "GRAFANA_PORT": "13001",
     "CONFIG_SERVER_PASSWORD": "failure12", "CONFIG_SERVER_PORT": "18888", "GATEWAY_PORT": "18080",
-    "CONFIG_DIR": CONFIG.as_posix(),
+    "ALERTS_PASSWORD": "failure13", "CONFIG_DIR": CONFIG.as_posix(),
 }
 
 
@@ -268,10 +270,66 @@ def wait_trace(correlation, since, count=1):
                       lambda: (lambda t: t if len(t) == count else None)(search_traces(query, since)), 60)
 
 
+def firing():
+    """Nombres de las alertas activas en Grafana."""
+    groups = grafana("/api/prometheus/grafana/api/v1/rules")["data"]["groups"]
+    return sorted(r["name"] for g in groups for r in g["rules"] if r["state"] == "firing")
+
+
+def incidents(**filters):
+    query = urllib.parse.urlencode({"limit": 100, **filters})
+    status, text = request(f"{OPERATIONS}/api/v1/incidents?{query}", token=token("viewer"))
+    if status != 200:
+        raise RuntimeError(f"Incidentes: {status} {text}")
+    return json.loads(text)["items"]
+
+
+def incident_detail(incident):
+    return json.loads(request(f"{OPERATIONS}/api/v1/incidents/{incident['id']}", token=token("viewer"))[1])
+
+
+def wait_incident(component, states=("OPEN",), timeout=90):
+    """El último incidente del componente, cuando esté en uno de esos estados."""
+    return wait_until(f"incidente de {component} en {states}", lambda: next(
+        (i for i in incidents(component=component)[:1] if i["state"] in states), None), timeout)
+
+
+def operate(path, body=None):
+    status, text = request(GATEWAY + path, body or {}, token=token("operator"))
+    if status != 200:
+        raise AssertionError(f"{path}: {status} {text}")
+    return json.loads(text)
+
+
+def settle():
+    """Deja el entorno sin fallos pendientes, sin alertas y con todos los incidentes cerrados."""
+    for failure in failures().values():
+        if failure["state"] == "OPEN":
+            operate(f"/api/v1/failures/{failure['id']}/discard", {"reason": "Limpieza"})
+    wait_until("no queda ninguna alerta activa", lambda: firing() == ["Watchdog"]
+               and not [i for i in incidents() if i["state"] in ("OPEN", "ACKNOWLEDGED")], 330)
+    for incident in incidents(state="RECOVERED"):
+        operate(f"/api/v1/incidents/{incident['id']}/close", {"cause": "Limpieza"})
+
+
 def expect(actual, expected, what):
     if actual != expected:
         raise AssertionError(f"{what}: se esperaba {expected} y se obtuvo {actual}")
     print(f"    {what}: {actual}")
+
+
+def scenario_quiet():
+    """Recién arrancado y sin trabajo, no hay alertas ni incidentes, y todas las reglas se evalúan bien."""
+    wait_until("llegan las métricas de salud", lambda: len(prometheus("eirp_component_up")) == 10)
+    wait_until("la señal de vigilancia está activa", lambda: firing() == ["Watchdog"], 60)
+    time.sleep(45)
+    expect(firing(), ["Watchdog"], "alertas activas")
+    rules = [r for g in grafana("/api/prometheus/grafana/api/v1/rules")["data"]["groups"] for r in g["rules"]]
+    expect({r["name"]: r["health"] for r in rules if r["health"] != "ok"}, {}, f"reglas con errores, de {len(rules)}")
+    expect(incidents(), [], "incidentes")
+    components = json.loads(request(GATEWAY + "/api/v1/catalog/components", token=token("viewer"))[1])["items"]
+    expect({c["health"]["status"] for c in components}, {"UP"}, f"salud de los {len(components)} componentes")
+    expect({c["version"] for c in components if c["component"]["kind"] == "SERVICE"}, {"0.5.0"}, "versión de los servicios")
 
 
 def scenario_isolation():
@@ -839,6 +897,198 @@ def scenario_configuration():
         expect(int(metric("hikaricp_connections_max")), size, "conexiones máximas tras cambiarlas y reiniciar")
 
 
+def scenario_incident():
+    """De un evento fallido al cierre: incidente con su contexto y posible origen, reproceso, recuperación y auditoría."""
+    settle()
+    started, failed = time.monotonic(), str(uuid.uuid4())
+    compose("kill", "dynamodb")
+    send_dead_letter(failed)
+    incident = wait_incident("event-processor")
+    print(f"    incidente abierto en {time.monotonic() - started:.0f} s")
+    wait_incident("dynamodb")
+    detail = incident_detail(incident)
+    expect(detail["context"]["openFailures"], 1, "fallos pendientes en su contexto")
+    expect(detail["links"]["openFailures"], "/api/v1/failures?state=OPEN", "cómo consultarlos")
+    expect([o["component"] for o in detail["possibleOrigins"]], ["dynamodb"], "posible origen")
+    expect(request(f"{GATEWAY}/api/v1/incidents/{incident['id']}/acknowledge", {}, token=token("viewer"))[0], 403, "asignación por un lector")
+    operate(f"/api/v1/incidents/{incident['id']}/acknowledge")
+    expect(request(f"{GATEWAY}/api/v1/incidents/{incident['id']}/close", {"cause": "x"}, token=token("operator"))[0], 409, "cierre con el problema activo")
+    compose("start", "dynamodb")
+    replay([failed], "DynamoDB recuperado")
+    wait_failures([failed], "RESOLVED")
+    recovered = time.monotonic()
+    wait_incident("event-processor", ("RECOVERED",), 150)
+    print(f"    recuperado {time.monotonic() - recovered:.0f} s después de resolver el fallo")
+    operate(f"/api/v1/incidents/{incident['id']}/close", {"cause": "DynamoDB detenido"})
+    entries = json.loads(request(f"{GATEWAY}/api/v1/audit?incidentId={incident['id']}", token=token("auditor"))[1])["items"]
+    expect([(e["action"], e["operatorName"], e["reason"]) for e in entries],
+           [("INCIDENT_CLOSED", "operator", "DynamoDB detenido"), ("INCIDENT_ACKNOWLEDGED", "operator", None)], "auditoría")
+
+
+def scenario_alerts():
+    """Cada regla se activa con su problema, y las alertas de un mismo componente forman un solo incidente."""
+    settle()
+    known = {i["id"] for i in incidents()}
+    compose("pause", "config-server")
+    time.sleep(8)
+    compose("unpause", "config-server")
+
+    compose("kill", "event-processor")
+    events = place_orders(120)
+    wait_until("eventos publicados", lambda: metric("eirp_outbox_pending") == 0)
+    stop, bearer = threading.Event(), token("demo-store")
+
+    def insist(_):
+        while not stop.is_set():
+            exchange(f"{GATEWAY}/api/v1/orders/{uuid.uuid4()}", token=bearer)
+            time.sleep(0.5)
+
+    started = time.monotonic()
+    compose("pause", "order-service")
+    names = lambda component: {a["name"] for i in incidents(component=component)[:1]
+                               if i["id"] not in known for a in incident_detail(i)["alerts"]}
+    with ThreadPoolExecutor(4) as pool:
+        for number in range(4):
+            pool.submit(insist, number)
+        try:
+            wait_until("order-service figura caído en el catálogo", lambda: json.loads(request(
+                OPERATIONS + "/api/v1/catalog/components/order-service", token=token("viewer"))[1])["health"]["status"] == "DOWN", 30)
+            print(f"    caído en el catálogo a los {time.monotonic() - started:.0f} s")
+            wait_until("alerta de componente caído", lambda: "ComponentDown" in names("order-service"), 90)
+            print(f"    incidente de order-service a los {time.monotonic() - started:.0f} s")
+            wait_until("dos alertas de order-service", lambda: names("order-service") >= {"ComponentDown", "CircuitOpen"}, 60)
+            wait_until("dos alertas de event-processor", lambda: names("event-processor") >= {"ComponentDown", "QueueBacklog"}, 120)
+            wait_until("errores del gateway", lambda: "HighErrorRate" in names("api-gateway"), 120)
+        finally:
+            stop.set()
+            compose("unpause", "order-service")
+    for component in ("order-service", "event-processor", "api-gateway"):
+        print(f"    {component}: {sorted(names(component))}")
+    compose("start", "event-processor")
+    wait_status(events, "PROCESSED", 120)
+
+    compose("kill", "rabbitmq")
+    placed = place_order()
+    wait_until("evento sin publicar", lambda: "OutboxDelayed" in names("order-service"), 150)
+    origins = {o["component"] for o in incident_detail(incidents(component="order-service")[0])["possibleOrigins"]}
+    expect("rabbitmq" in origins, True, "RabbitMQ figura como posible origen")
+    compose("start", "rabbitmq")
+    wait_status([placed], "PROCESSED", 120)
+    new = [i["component"] for i in incidents() if i["id"] not in known]
+    expect(len(new), len(set(new)), f"un incidente por componente ({', '.join(sorted(new))})")
+    expect("config-server" in new, False, "incidente por una pausa de 8 s")
+
+
+def scenario_late():
+    """operations-service, que recibe las alertas, cae: al volver registra su propia caída con la hora en que empezó."""
+    settle()
+    known = {i["id"] for i in incidents()}
+    started = time.time()
+    compose("kill", "operations-service")
+    answers = {request(GATEWAY + "/api/v1/failures", token=token("viewer"))[0] for _ in range(4)}
+    expect(all(status >= 500 for status in answers), True, f"unas pocas peticiones fallidas {sorted(answers)}")
+    wait_until("alerta activa sin nadie que la reciba", lambda: "OperationsServiceDown" in firing(), 90)
+    time.sleep(20)
+    compose("start", "operations-service")
+    wait_until("operations-service disponible", lambda: healthy(OPERATIONS))
+    back = time.time()
+    incident = wait_incident("operations-service", timeout=60)
+    begun = calendar.timegm(time.strptime(incident["startedAt"][:19], "%Y-%m-%dT%H:%M:%S"))
+    expect(incident["id"] not in known and started < begun < back - 20, True,
+           f"empezó {back - begun:.0f} s antes de que el servicio volviera")
+    expect([i["component"] for i in incidents() if i["id"] not in known], ["operations-service"],
+           "incidentes (4 errores aislados no abren uno en el gateway)")
+
+
+def scenario_blind():
+    """Oracle, donde se guardan los incidentes, cuelga 2 minutos: su incidente queda registrado al volver."""
+    settle()
+    last = {i["id"] for i in incidents(component="oracle")}
+    started = time.time()
+    compose("pause", "oracle")
+    time.sleep(120)
+    compose("unpause", "oracle")
+    ended = time.time()
+    incident = wait_until("incidente de Oracle", lambda: next(
+        (i for i in incidents(component="oracle") if i["id"] not in last), None), 90)
+    print(f"    registrado {time.time() - ended:.0f} s después de volver")
+    begun = calendar.timegm(time.strptime(incident["startedAt"][:19], "%Y-%m-%dT%H:%M:%S"))
+    expect(started < begun < ended, True, f"indica cuándo empezó: {begun - started:.0f} s después de colgarse")
+    wait_incident("oracle", ("RECOVERED",), 150)
+    expect([i for i in incidents(component="observability") if i["state"] != "CLOSED"], [], "incidentes de observabilidad")
+
+
+def scenario_silence():
+    """El aviso de final se pierde: el incidente se recupera igualmente, y no antes de saberlo."""
+    settle()
+    compose("kill", "config-server")
+    incident = wait_incident("config-server")
+    compose("kill", "operations-service")
+    compose("start", "config-server")
+    # Un Grafana nuevo no recuerda la alerta: nadie avisará de que terminó.
+    compose("up", "-d", "--no-deps", "--force-recreate", "observability")
+    compose("start", "operations-service")
+    wait_until("operations-service disponible", lambda: healthy(OPERATIONS))
+    started = time.monotonic()
+    wait_until("Grafana disponible", lambda: request(GRAFANA + "/api/health")[0] == 200, 120)
+    expect(incidents(component="config-server")[0]["state"], "OPEN", "mientras no se sabe")
+    wait_incident("config-server", ("RECOVERED",), 330)
+    detail = incident_detail(incident)
+    print(f"    recuperado a los {time.monotonic() - started:.0f} s: {detail['history'][-2]['detail']}")
+    expect("not repeated since" in detail["history"][-2]["detail"], True, "se dedujo del silencio")
+    expect([i for i in incidents(component="observability") if i["state"] != "CLOSED"], [], "incidentes de observabilidad")
+
+
+def scenario_watchdog():
+    """Las alertas dejan de llegar: también es un incidente, y los demás no se dan por terminados."""
+    settle()
+    failed = str(uuid.uuid4())
+    send_dead_letter(failed)
+    pending = wait_incident("event-processor")
+    started = time.monotonic()
+    compose("kill", "observability")
+    wait_incident("observability", timeout=300)
+    print(f"    incidente sobre las alertas a los {time.monotonic() - started:.0f} s")
+    expect(incidents(component="event-processor")[0]["state"], "OPEN", "el incidente anterior")
+    compose("start", "observability")
+    wait_incident("observability", ("RECOVERED",), 180)
+    expect(incidents(component="event-processor")[0]["id"], pending["id"], "sigue siendo el mismo")
+    expect(incidents(component="event-processor")[0]["state"], "OPEN", "y sigue abierto")
+
+
+def scenario_identity():
+    """Keycloak caído más de lo que dura un token: las alertas siguen llegando, también la suya."""
+    settle()
+    lifespan(30)
+    try:
+        expired = token("operator")
+        compose("kill", "keycloak")
+        time.sleep(100)  # Los servicios admiten 60 s de diferencia entre relojes.
+        expect(request(GATEWAY + "/api/v1/failures", token=expired)[0], 401, "un token emitido antes de la caída")
+        compose("kill", "dynamodb")
+        unclosed = lambda: set(sql("OPERATIONS_OWNER", ENV["OPERATIONS_OWNER_DB_PASSWORD"],
+                                   "SELECT component FROM incident WHERE state = 'OPEN'").split())
+        wait_until("incidentes de ambos", lambda: unclosed() >= {"keycloak", "dynamodb"}, 90)
+        print("    registrados sin que nadie pueda obtener un token:", sorted(unclosed()))
+    finally:
+        compose("start", "dynamodb", "keycloak")
+        wait_until("Keycloak disponible", lambda: request("http://localhost:18180/realms/eirp")[0] == 200, 120)
+        lifespan(300)
+        _tokens.clear()
+
+
+def lifespan(seconds):
+    """Cambia la duración de los tokens en Keycloak."""
+    form = {"grant_type": "password", "client_id": "admin-cli", "username": "admin", "password": ENV["KEYCLOAK_ADMIN_PASSWORD"]}
+    with urllib.request.urlopen("http://localhost:18180/realms/master/protocol/openid-connect/token",
+                                urllib.parse.urlencode(form).encode(), timeout=10) as response:
+        admin = json.load(response)["access_token"]
+    change = urllib.request.Request("http://localhost:18180/admin/realms/eirp", json.dumps({"accessTokenLifespan": seconds}).encode(),
+                                    {"Authorization": "Bearer " + admin, "Content-Type": "application/json"}, method="PUT")
+    urllib.request.urlopen(change, timeout=10).close()
+    _tokens.clear()
+
+
 def scenario_exposure():
     """Desde fuera solo se llega a las API a través del gateway."""
     document = json.loads(subprocess.run(["docker", "compose", "-f", "compose.yaml", "config", "--format", "json"], cwd=ROOT,
@@ -847,6 +1097,11 @@ def scenario_exposure():
     expect(sorted(published), ["api-gateway", "dynamodb", "keycloak", "observability", "oracle", "rabbitmq"], "publican algún puerto")
     for path in ("/actuator/env", "/order-service/actuator/prometheus", "/api/v1/unknown"):
         expect(request(GATEWAY + path, token=token("metrics-reader"))[0], 404, path)
+    alerts = {"Authorization": "Basic " + base64.b64encode(f"grafana:{ENV['ALERTS_PASSWORD']}".encode()).decode()}
+    fake = {"alerts": [{"status": "firing", "labels": {"alertname": "Fake", "component": "fake"}}]}
+    expect(request(GATEWAY + "/internal/alerts", fake, alerts)[0], 404, "alerta a través del gateway")
+    expect(request(OPERATIONS + "/internal/alerts", fake)[0], 401, "alerta sin credenciales")
+    expect(incidents(component="fake"), [], "incidentes por alertas falsas")
 
 
 SCENARIOS = {name.removeprefix("scenario_"): function
@@ -861,6 +1116,15 @@ def main():
     unknown = set(args.scenarios) - set(SCENARIOS)
     if unknown:
         parser.error(f"escenarios desconocidos: {', '.join(sorted(unknown))}")
+
+    # Los dos entornos juntos no caben en la memoria de Docker, que deja de responder.
+    if subprocess.run(["docker", "ps", "-q", "--filter", "label=com.docker.compose.project=eirp"],
+                      capture_output=True, text=True, check=True).stdout.strip():
+        sys.exit("El entorno local está en marcha. Detenlo antes con: docker compose stop")
+
+    if sys.platform == "win32":
+        # Si el equipo se suspende, los plazos vencen sin que nada haya fallado. Solo dura lo que este proceso.
+        ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)
 
     failures = []
     try:

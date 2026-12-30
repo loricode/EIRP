@@ -6,10 +6,11 @@ WORKDIR /src
 COPY gradlew settings.gradle.kts build.gradle.kts gradle.properties ./
 COPY gradle gradle
 COPY contracts contracts
+COPY catalog catalog
 COPY services services
 RUN --mount=type=cache,target=/root/.gradle,sharing=locked \
     ./gradlew ":services:${SERVICE}:bootJar" --no-daemon --console=plain -q \
-    && cp "services/${SERVICE}/build/libs/${SERVICE}-0.1.0.jar" /app.jar
+    && cp "services/${SERVICE}/build/libs/${SERVICE}-"*.jar /app.jar
 
 FROM eclipse-temurin:21-jre-alpine
 RUN adduser -D -H app

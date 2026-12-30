@@ -16,22 +16,23 @@ final class Pages {
 
     private Pages() {}
 
-    /** {@code select}, {@code cursor} y {@code filter} son texto fijo del código, nunca datos de una petición. */
+    /** {@code select}, {@code cursor} y las columnas de {@code filters} son texto fijo del código, nunca datos de una petición. */
     static <T> Page<T> query(
             JdbcClient jdbc,
             String select,
             String cursor,
-            String filter,
-            String filterValue,
+            Map<String, String> filters,
             Long before,
             int limit,
             RowMapper<T> mapper) {
         List<String> conditions = new ArrayList<>();
         Map<String, Object> params = new HashMap<>();
-        if (filterValue != null) {
-            conditions.add(filter + " = :filterValue");
-            params.put("filterValue", filterValue);
-        }
+        filters.forEach((column, value) -> {
+            if (value != null) {
+                conditions.add(column + " = :" + column);
+                params.put(column, value);
+            }
+        });
         if (before != null) {
             conditions.add(cursor + " < :before");
             params.put("before", before);
