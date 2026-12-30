@@ -15,7 +15,7 @@ subprojects {
     apply(plugin = "org.springframework.boot")
 
     group = "com.eirp"
-    version = "0.5.0"
+    version = "0.6.0"
 
     extensions.configure<JavaPluginExtension> {
         toolchain { languageVersion = JavaLanguageVersion.of(21) }
@@ -108,4 +108,26 @@ subprojects {
             exceptionFormat = TestExceptionFormat.FULL
         }
     }
+}
+
+// La consola no es Java, pero sus pruebas se ejecutan con el mismo comando. Necesitan Node.js 24, no Docker.
+val npm = if (System.getProperty("os.name").startsWith("Windows")) "npm.cmd" else "npm"
+val consoleChecks = listOf("server", "app").map { part ->
+    val directory = file("console/$part")
+    val install = tasks.register<Exec>("console${part.replaceFirstChar(Char::uppercase)}Install") {
+        workingDir = directory
+        commandLine(npm, "ci", "--ignore-scripts", "--no-audit", "--no-fund")
+        inputs.files("console/$part/package.json", "console/$part/package-lock.json")
+        outputs.file("console/$part/node_modules/.package-lock.json")
+    }
+    tasks.register<Exec>("console${part.replaceFirstChar(Char::uppercase)}Check") {
+        description = "Tipos y pruebas de console/$part."
+        group = "verification"
+        dependsOn(install)
+        workingDir = directory
+        commandLine(npm, "run", "check")
+    }
+}
+for (name in listOf("unitTest", "test")) {
+    tasks.register(name) { dependsOn(consoleChecks) }
 }

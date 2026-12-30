@@ -2,7 +2,8 @@
 
 Levantan un entorno propio (proyecto de Compose "eirp-failure", con sus puertos y volúmenes), detienen
 componentes reales y comprueban que ninguna orden se pierde ni se aplica dos veces. Solo usan la
-biblioteca estándar de Python.
+biblioteca estándar de Python, salvo los escenarios de la consola (console_*), que la recorren con un
+navegador real y necesitan Node 24 y Microsoft Edge (u otro: BROWSER_CHANNEL=chrome).
 
     python tests/failure/run.py            # todos los escenarios y limpieza final
     python tests/failure/run.py oracle     # solo uno
@@ -12,10 +13,14 @@ import argparse
 import base64
 import calendar
 import ctypes
+import html
+import http.cookiejar
 import json
 import os
 import pathlib
+import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -34,6 +39,7 @@ GATEWAY = "http://127.0.0.1:18080"
 ORDERS, EVENTS, OPERATIONS = "http://127.0.0.1:18081", "http://127.0.0.1:18082", "http://127.0.0.1:18083"
 RABBIT = "http://127.0.0.1:25672"
 GRAFANA = "http://127.0.0.1:13001"
+CONSOLE = "http://localhost:14200"
 TOKENS = "http://localhost:18180/realms/eirp/protocol/openid-connect/token"
 # Copia de la configuración central: los escenarios la modifican.
 CONFIG = pathlib.Path(tempfile.gettempdir()) / "eirp-failure-config"
@@ -48,7 +54,12 @@ ENV = {
     "OPERATIONS_CLIENT_SECRET": "failure10", "GRAFANA_ADMIN_PASSWORD": "failure11", "GRAFANA_PORT": "13001",
     "CONFIG_SERVER_PASSWORD": "failure12", "CONFIG_SERVER_PORT": "18888", "GATEWAY_PORT": "18080",
     "ALERTS_PASSWORD": "failure13", "CONFIG_DIR": CONFIG.as_posix(),
+    "CONSOLE_CLIENT_SECRET": "failure14", "CONSOLE_PORT": "14200",
 }
+
+# "localhost" se prueba antes por IPv6, donde nadie escucha, y Windows tarda 2 s en descartarlo.
+_resolve = socket.getaddrinfo
+socket.getaddrinfo = lambda host, *args, **options: _resolve("127.0.0.1" if host == "localhost" else host, *args, **options)
 
 
 def compose(*args, stdin=None):
@@ -78,6 +89,34 @@ def exchange(url, body=None, headers=None, token=None, timeout=15):
         return error.code, error.read().decode(), error.headers, time.perf_counter() - started
 
 
+def form(url, **fields):
+    with urllib.request.urlopen(url, urllib.parse.urlencode(fields).encode(), timeout=10) as response:
+        return json.load(response)
+
+
+def device_request():
+    return form(TOKENS.replace("/token", "/auth/device"), client_id="eirp-cli")
+
+
+def device_token(device):
+    return form(TOKENS, grant_type="urn:ietf:params:oauth:grant-type:device_code", client_id="eirp-cli", device_code=device["device_code"])
+
+
+def person(name):
+    """Autoriza a la terminal como lo haría una persona: identificándose en la página de Keycloak."""
+    device = device_request()
+    # La cookie es Secure. Los navegadores la aceptan en localhost; Python, solo si se le indica.
+    policy = http.cookiejar.DefaultCookiePolicy(secure_protocols=("http", "https"))
+    browser = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar(policy)))
+    page = browser.open(device["verification_uri_complete"], timeout=10).read().decode()
+    for extra in ({"username": name, "password": ENV["DEMO_USER_PASSWORD"]}, {"accept": "Yes"}):
+        action = html.unescape(re.search(r'<form[^>]*action="([^"]+)"', page)[1])
+        hidden = {re.search(r'name="([^"]*)"', field)[1]: html.unescape(re.search(r'value="([^"]*)"', field)[1])
+                  for field in re.findall(r'<input[^>]*type="hidden"[^>]*>', page) if 'value="' in field}
+        page = browser.open(urllib.parse.urljoin(TOKENS, action), urllib.parse.urlencode({**hidden, **extra}).encode(), timeout=10).read().decode()
+    return device_token(device)
+
+
 _tokens, _tokens_lock = {}, threading.Lock()
 
 
@@ -88,12 +127,9 @@ def token(name):
         if time.monotonic() < expires - 60:
             return value
         if name in ("operator", "viewer", "auditor", "maintainer"):
-            form = {"grant_type": "password", "client_id": "eirp-cli", "username": name,
-                    "password": ENV["DEMO_USER_PASSWORD"]}
+            answer = person(name)
         else:
-            form = {"grant_type": "client_credentials", "client_id": name, "client_secret": ENV["DEMO_CLIENT_SECRET"]}
-        with urllib.request.urlopen(TOKENS, urllib.parse.urlencode(form).encode(), timeout=10) as response:
-            answer = json.load(response)
+            answer = form(TOKENS, grant_type="client_credentials", client_id=name, client_secret=ENV["DEMO_CLIENT_SECRET"])
         _tokens[name] = (answer["access_token"], time.monotonic() + answer["expires_in"])
         return answer["access_token"]
 
@@ -320,7 +356,7 @@ def expect(actual, expected, what):
 
 def scenario_quiet():
     """Recién arrancado y sin trabajo, no hay alertas ni incidentes, y todas las reglas se evalúan bien."""
-    wait_until("llegan las métricas de salud", lambda: len(prometheus("eirp_component_up")) == 10)
+    wait_until("llegan las métricas de salud", lambda: len(prometheus("eirp_component_up")) == 11)
     wait_until("la señal de vigilancia está activa", lambda: firing() == ["Watchdog"], 60)
     time.sleep(45)
     expect(firing(), ["Watchdog"], "alertas activas")
@@ -329,7 +365,7 @@ def scenario_quiet():
     expect(incidents(), [], "incidentes")
     components = json.loads(request(GATEWAY + "/api/v1/catalog/components", token=token("viewer"))[1])["items"]
     expect({c["health"]["status"] for c in components}, {"UP"}, f"salud de los {len(components)} componentes")
-    expect({c["version"] for c in components if c["component"]["kind"] == "SERVICE"}, {"0.5.0"}, "versión de los servicios")
+    expect({c["version"] for c in components if c["component"]["kind"] == "SERVICE"}, {"0.6.0"}, "versión de los servicios")
 
 
 def scenario_isolation():
@@ -1079,10 +1115,8 @@ def scenario_identity():
 
 def lifespan(seconds):
     """Cambia la duración de los tokens en Keycloak."""
-    form = {"grant_type": "password", "client_id": "admin-cli", "username": "admin", "password": ENV["KEYCLOAK_ADMIN_PASSWORD"]}
-    with urllib.request.urlopen("http://localhost:18180/realms/master/protocol/openid-connect/token",
-                                urllib.parse.urlencode(form).encode(), timeout=10) as response:
-        admin = json.load(response)["access_token"]
+    admin = form("http://localhost:18180/realms/master/protocol/openid-connect/token", grant_type="password", client_id="admin-cli",
+                 username="admin", password=ENV["KEYCLOAK_ADMIN_PASSWORD"])["access_token"]
     change = urllib.request.Request("http://localhost:18180/admin/realms/eirp", json.dumps({"accessTokenLifespan": seconds}).encode(),
                                     {"Authorization": "Bearer " + admin, "Content-Type": "application/json"}, method="PUT")
     urllib.request.urlopen(change, timeout=10).close()
@@ -1094,14 +1128,105 @@ def scenario_exposure():
     document = json.loads(subprocess.run(["docker", "compose", "-f", "compose.yaml", "config", "--format", "json"], cwd=ROOT,
                                          env={**os.environ, **ENV}, capture_output=True, check=True, text=True, encoding="utf-8").stdout)
     published = {name for name, service in document["services"].items() if service.get("ports")}
-    expect(sorted(published), ["api-gateway", "dynamodb", "keycloak", "observability", "oracle", "rabbitmq"], "publican algún puerto")
+    expect(sorted(published), ["api-gateway", "dynamodb", "keycloak", "observability", "oracle", "rabbitmq", "web-console"], "publican algún puerto")
     for path in ("/actuator/env", "/order-service/actuator/prometheus", "/api/v1/unknown"):
         expect(request(GATEWAY + path, token=token("metrics-reader"))[0], 404, path)
     alerts = {"Authorization": "Basic " + base64.b64encode(f"grafana:{ENV['ALERTS_PASSWORD']}".encode()).decode()}
     fake = {"alerts": [{"status": "firing", "labels": {"alertname": "Fake", "component": "fake"}}]}
     expect(request(GATEWAY + "/internal/alerts", fake, alerts)[0], 404, "alerta a través del gateway")
+    own_page = {"X-EIRP-Console": "1", "Origin": CONSOLE}
+    expect(request(CONSOLE + "/internal/alerts", fake, {**alerts, **own_page})[0], 404, "alerta a través de la consola")
+    expect("build" in request(CONSOLE + "/actuator/info", headers=own_page)[1], False, "la consola publica su versión")
     expect(request(OPERATIONS + "/internal/alerts", fake)[0], 401, "alerta sin credenciales")
     expect(incidents(component="fake"), [], "incidentes por alertas falsas")
+    status, text = token_error(lambda: form(TOKENS, grant_type="password", client_id="eirp-cli", username="operator",
+                                            password=ENV["DEMO_USER_PASSWORD"]))
+    expect((status, text), (400, "unauthorized_client"), "token a cambio de una contraseña")
+    expect(token_error(lambda: device_token(device_request())), (400, "authorization_pending"), "terminal sin aprobar")
+
+
+def token_error(attempt):
+    try:
+        attempt()
+    except urllib.error.HTTPError as error:
+        return error.code, json.load(error)["error"]
+    raise AssertionError("Keycloak entregó un token")
+
+
+def browser(name):
+    """Recorre la consola con un navegador. Sus comprobaciones están en console/e2e/run.ts."""
+    folder = ROOT / "console" / "e2e"
+    if not (folder / "node_modules").exists():
+        subprocess.run([shutil.which("npm"), "ci", "--ignore-scripts"], cwd=folder, check=True, capture_output=True)
+    result = subprocess.run([shutil.which("node"), "run.ts", name], cwd=folder, env={**os.environ, **ENV})
+    if result.returncode:
+        raise AssertionError(f"consola: {name}")
+
+
+def scenario_console_recovery():
+    """De un fallo en la DLQ a un incidente cerrado, en el navegador y sin recargar. El reproceso, con el teclado."""
+    settle()
+    browser("recovery")
+
+
+def scenario_console_partial():
+    """Decisiones sobre varios fallos y sobre uno que otra persona cambia a la vez."""
+    settle()
+    browser("partial")
+
+
+def scenario_console_roles():
+    """Cada rol ve lo suyo, y ningún token llega al navegador."""
+    settle()
+    browser("roles")
+
+
+def scenario_console_attacks():
+    """Una página ajena y un mensaje con código no consiguen actuar en nombre de quien usa la consola."""
+    settle()
+    browser("attacks")
+
+
+def scenario_console_broker():
+    """RabbitMQ caído y consola congelada: se consulta en vez de esperar avisos, y se reconecta sola."""
+    settle()
+    try:
+        browser("broker")
+    finally:
+        compose("up", "-d", "--no-build", "rabbitmq", "web-console")
+
+
+def scenario_console_operations():
+    """operations-service caído: datos anteriores marcados, y ninguna decisión repetida."""
+    settle()
+    try:
+        browser("operations")
+    finally:
+        compose("up", "-d", "--no-build", "operations-service")
+
+
+def scenario_console_identity():
+    """Keycloak caído más de lo que dura un acceso: la sesión se conserva."""
+    settle()
+    lifespan(30)
+    try:
+        browser("identity")
+    finally:
+        compose("start", "keycloak")
+        wait_until("Keycloak disponible", lambda: request("http://localhost:18180/realms/eirp")[0] == 200, 120)
+        lifespan(300)
+
+
+def scenario_console_burst():
+    """200 fallos a la vez: una actualización por segundo como máximo, y el resultado final correcto."""
+    settle()
+    browser("burst")
+
+
+def scenario_console_accessibility():
+    """Las páginas cumplen WCAG 2.2 AA en lo que se puede comprobar solo, en claro, oscuro y a lo ancho de un teléfono."""
+    settle()
+    browser("accessibility")
 
 
 SCENARIOS = {name.removeprefix("scenario_"): function
@@ -1133,7 +1258,8 @@ def main():
         compose("up", "-d", "--build")
         wait_until("servicios disponibles", lambda: all(map(healthy, (GATEWAY, ORDERS, EVENTS, OPERATIONS)))
                    and request("http://localhost:18180/realms/eirp")[0] == 200
-                   and request(GRAFANA + "/api/health")[0] == 200, 240)
+                   and request(GRAFANA + "/api/health")[0] == 200
+                   and request(CONSOLE + "/")[0] == 200, 240)
         for name in args.scenarios or SCENARIOS:
             started = time.monotonic()
             print(f"\n[{name}] {SCENARIOS[name].__doc__}", flush=True)

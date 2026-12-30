@@ -5,6 +5,7 @@ import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.tracing.Span;
 import io.micrometer.tracing.Tracer;
 import java.time.Duration;
+import java.util.Optional;
 import java.util.regex.Pattern;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -49,14 +50,22 @@ class Rejections {
         if (span != null) {
             span.tag("eirp.rejection", reason.code()).tag("eirp.destination", destination);
         }
-        String correlationId = request.headers().firstHeader(CORRELATION_HEADER);
-        if (correlationId != null && CORRELATION_FORMAT.matcher(correlationId).matches()) {
-            response.header(CORRELATION_HEADER, correlationId);
-            if (span != null) {
-                span.tag("eirp.correlation_id", correlationId);
-            }
-        }
+        correlationId(request).ifPresent(id -> response.header(CORRELATION_HEADER, id));
         return response.body(problem);
+    }
+
+    /** Así la traza de cualquier petición se encuentra con el identificador que conoce quien la hizo. */
+    ServerRequest identify(ServerRequest request) {
+        Span span = tracer.currentSpan();
+        if (span != null) {
+            correlationId(request).ifPresent(id -> span.tag("eirp.correlation_id", id));
+        }
+        return request;
+    }
+
+    private static Optional<String> correlationId(ServerRequest request) {
+        return Optional.ofNullable(request.headers().firstHeader(CORRELATION_HEADER))
+                .filter(id -> CORRELATION_FORMAT.matcher(id).matches());
     }
 
     /** Redondea hacia arriba: esperar de menos provocaría otro rechazo. */

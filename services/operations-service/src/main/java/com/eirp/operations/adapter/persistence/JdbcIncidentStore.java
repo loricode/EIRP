@@ -4,6 +4,7 @@ import static com.eirp.operations.adapter.persistence.JdbcFailureStore.instant;
 import static com.eirp.operations.adapter.persistence.JdbcFailureStore.utc;
 
 import com.eirp.operations.application.FailureStore.Page;
+import com.eirp.operations.change.Change;
 import com.eirp.operations.incident.application.IncidentContext;
 import com.eirp.operations.incident.application.IncidentStore;
 import com.eirp.operations.incident.domain.AlertNotice;
@@ -22,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -39,10 +41,12 @@ class JdbcIncidentStore implements IncidentStore {
 
     private final JdbcClient jdbc;
     private final JsonMapper json;
+    private final ApplicationEventPublisher events;
 
-    JdbcIncidentStore(JdbcClient jdbc, JsonMapper json) {
+    JdbcIncidentStore(JdbcClient jdbc, JsonMapper json, ApplicationEventPublisher events) {
         this.jdbc = jdbc;
         this.json = json;
+        this.events = events;
     }
 
     @Override
@@ -172,6 +176,8 @@ class JdbcIncidentStore implements IncidentStore {
                 .param("actorName", actorName, Types.VARCHAR)
                 .param("detail", detail, Types.VARCHAR)
                 .update();
+        // Todo cambio visible deja una entrada en el historial. Que una alerta se repita no lo es.
+        events.publishEvent(new Change(Change.Type.INCIDENT, incidentId.toString()));
     }
 
     @Override

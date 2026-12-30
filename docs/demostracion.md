@@ -1,6 +1,6 @@
 # Demostración
 
-Provoca un fallo, síguelo en las trazas y recupérate sin duplicar la operación. Los comandos son para PowerShell, desde la raíz del repositorio.
+Provoca un fallo, atiéndelo desde la consola y recupérate sin duplicar la operación. Los comandos son para PowerShell, desde la raíz del repositorio.
 
 ## Antes de empezar
 
@@ -10,17 +10,19 @@ Arranca el entorno con antelación, porque la primera vez construye las imágene
 docker compose up -d --build --wait
 ```
 
-Abre http://localhost:3000, entra como `admin` con la contraseña `GRAFANA_ADMIN_PASSWORD` de tu `.env` y busca el panel **EIRP: flujo de órdenes**. Prepara también estas funciones en la terminal:
+Abre dos páginas:
+
+- **La consola**, en http://localhost:4200. Entra como `operator` con la contraseña `DEMO_USER_PASSWORD` de tu `.env`.
+- **Grafana**, en http://localhost:3000. Entra como `admin` con `GRAFANA_ADMIN_PASSWORD`. Los enlaces de la consola llevan aquí.
+
+Y prepara en la terminal al cliente que envía órdenes:
 
 ```powershell
 $cfg = Get-Content .env | Where-Object { $_ -match '^\w+=' } | ConvertFrom-StringData
-function Get-Token($user) {
-  $form = if ($user -eq 'demo-store') { @{ grant_type = 'client_credentials'; client_id = $user; client_secret = $cfg.DEMO_CLIENT_SECRET } }
-    else { @{ grant_type = 'password'; client_id = 'eirp-cli'; username = $user; password = $cfg.DEMO_USER_PASSWORD } }
-  @{ Authorization = 'Bearer ' + (Invoke-RestMethod http://localhost:8180/realms/eirp/protocol/openid-connect/token -Method Post -Body $form).access_token }
-}
+$tokens = 'http://localhost:8180/realms/eirp/protocol/openid-connect'
 function New-Order {
-  $headers = (Get-Token demo-store) + @{ 'Idempotency-Key' = [guid]::NewGuid(); 'X-Correlation-Id' = "demo-$(Get-Random)" }
+  $store = Invoke-RestMethod "$tokens/token" -Method Post -Body @{ grant_type = 'client_credentials'; client_id = 'demo-store'; client_secret = $cfg.DEMO_CLIENT_SECRET }
+  $headers = @{ Authorization = "Bearer $($store.access_token)"; 'Idempotency-Key' = [guid]::NewGuid(); 'X-Correlation-Id' = "demo-$(Get-Random)" }
   $body = '{"customerId":"CUST-001","lines":[{"sku":"KEYBOARD-01","quantity":2}]}'
   $order = Invoke-RestMethod http://localhost:8080/api/v1/orders -Method Post -Body $body -ContentType application/json -Headers $headers
   [pscustomobject]@{ eventId = $order.eventId; correlation = $headers['X-Correlation-Id'] }
@@ -39,7 +41,7 @@ En Grafana, abre *Explore*, elige *Tempo* y busca `{ span.eirp.correlation_id = 
 
 ## 2. El fallo
 
-Se detiene Oracle con un evento ya en la cola:
+Deja la consola en **Resumen** y detén Oracle con un evento ya en la cola:
 
 ```powershell
 docker compose pause event-processor
@@ -49,56 +51,79 @@ docker compose stop oracle
 docker compose unpause event-processor
 ```
 
-**Qué contar:** los reintentos esperan 5, 30 y 120 segundos en colas distintas, sin bloquear a los demás eventos. Mientras tanto, busca la traza de `$bad`: cada intento aparece como error, y sus logs dicen por qué. En el panel sube *Decisiones del procesador* (`Retry`).
+**Qué contar:** la consola no se queda en blanco ni enseña una lista vacía. Conserva los últimos datos, dice de cuándo son y sigue intentándolo. Mientras, el evento se reintenta a los 5, 30 y 120 segundos en colas distintas, sin bloquear a los demás. Busca la traza de `$bad`: cada intento aparece como error.
 
-## 3. La recuperación
+## 3. El incidente
 
 Vuelve a arrancar Oracle cuando la traza muestre su cuarto intento fallido, unos tres minutos después del primero:
 
 ```powershell
 docker compose start oracle
 docker compose up -d --wait
-$failure = (Invoke-RestMethod "http://localhost:8080/api/v1/failures?state=OPEN" -Headers (Get-Token operator)).items |
-  Where-Object eventId -eq $bad.eventId
-(Invoke-RestMethod "http://localhost:8080/api/v1/failures/$($failure.id)" -Headers (Get-Token operator)).traceId
-
-$request = @{ failureIds = @($failure.id); reason = 'Oracle recuperado' } | ConvertTo-Json
-Invoke-RestMethod http://localhost:8080/api/v1/failures/replays -Method Post -Body $request -ContentType application/json -Headers (Get-Token operator)
 ```
 
-Repite la búsqueda por `$bad.correlation`: ahora hay dos trazas, y la del reproceso enlaza con la original.
+No toques la consola. Los datos se actualizan solos y aparecen dos incidentes: el de Oracle y el del evento fallido. Abre el segundo, el de `event-processor`, y pulsa **Hacerme cargo**.
+
+**Qué contar:** nadie tuvo que darse cuenta. Y los incidentes se guardan en Oracle, que era justo lo que estaba caído: la alerta esperó y se registró al volver, con la hora en que empezó el problema.
+
+## 4. La recuperación
+
+Desde el incidente, sigue el enlace a los **fallos pendientes** y abre el fallo. Enseña el motivo y el enlace a su traza. Después pulsa **Reprocesar**, escribe `Oracle recuperado` y confirma.
+
+En unos segundos pasa a **Resuelto** sin recargar. En Grafana, la búsqueda por la correlación de `$bad` encuentra ahora dos trazas, y la del reproceso enlaza con la original.
 
 **Qué contar:** el operador no necesita saber si el evento llegó a aplicarse. La clave primaria de `processed_event` impide el segundo efecto.
 
-## 4. La prueba
+## 5. El cierre
 
-```powershell
-(Invoke-RestMethod "http://localhost:8080/api/v1/failures/$($failure.id)" -Headers (Get-Token operator)).failure | Select-Object state, outcome
-(Invoke-RestMethod "http://localhost:8080/api/v1/audit?failureId=$($failure.id)" -Headers (Get-Token auditor)).items | Select-Object operatorName, action, reason
-```
+Unos dos minutos después, los incidentes pasan a **Recuperado**. Ciérralos con su causa.
 
-El fallo queda en `RESOLVED` con resultado `PROCESSED`, y la auditoría dice quién lo decidió y por qué.
+Para ver quién decidió qué, abre una ventana privada y entra como `auditor`, con la misma contraseña: solo ve la auditoría.
 
-## 5. El incidente
-
-Nadie tuvo que darse cuenta: la caída de Oracle y el evento fallido abrieron cada uno su incidente.
-
-```powershell
-$incidents = (Invoke-RestMethod http://localhost:8080/api/v1/incidents -Headers (Get-Token operator)).items
-$incidents | Select-Object component, state, severity, startedAt, relapses
-$one = $incidents | Where-Object component -eq 'oracle' | Select-Object -First 1
-Invoke-RestMethod "http://localhost:8080/api/v1/incidents/$($one.id)" -Headers (Get-Token operator) | ConvertTo-Json -Depth 6
-```
-
-Unos dos minutos después de la recuperación están en `RECOVERED`. Ciérralo con la causa:
-
-```powershell
-$cause = @{ cause = 'Oracle detenido a mano' } | ConvertTo-Json
-Invoke-RestMethod "http://localhost:8080/api/v1/incidents/$($one.id)/close" -Method Post -Body $cause -ContentType application/json -Headers (Get-Token operator) | Select-Object state, cause
-```
-
-**Qué contar:** los incidentes se guardan en Oracle, que era justo lo que estaba caído. La alerta esperó y se registró al volver, con la hora en que empezó el problema.
+**Qué contar:** la consola oculta lo que cada persona no puede hacer, pero quien lo impide es cada servicio.
 
 ## Si hay poco tiempo
 
-Haz el paso 2 antes de la entrevista y empieza enseñando la traza fallida.
+Haz los pasos 2 y 3 antes de la entrevista y empieza con el incidente abierto.
+
+## Desde la terminal
+
+Todo lo anterior se puede hacer también con las API. Esta función pide un token en nombre de una persona sin conocer su contraseña: abre el navegador, y allí te identificas y apruebas el acceso.
+
+```powershell
+$cache = @{}
+function Get-Token($user) {
+  if ($cache[$user] -and (Get-Date) -lt $cache[$user].until) { return @{ Authorization = "Bearer $($cache[$user].token)" } }
+  if ($user -like 'demo-*') {
+    $answer = Invoke-RestMethod "$tokens/token" -Method Post -Body @{ grant_type = 'client_credentials'; client_id = $user; client_secret = $cfg.DEMO_CLIENT_SECRET }
+  } else {
+    $device = Invoke-RestMethod "$tokens/auth/device" -Method Post -Body @{ client_id = 'eirp-cli' }
+    Write-Host "Entra como '$user' y aprueba el acceso: $($device.verification_uri_complete)"
+    Start-Process $device.verification_uri_complete
+    $answer = $null; $limit = (Get-Date).AddSeconds($device.expires_in)
+    while (-not $answer) {
+      if ((Get-Date) -gt $limit) { throw 'Nadie aprobó el acceso a tiempo.' }
+      Start-Sleep $device.interval
+      try {
+        $answer = Invoke-RestMethod "$tokens/token" -Method Post -Body @{ grant_type = 'urn:ietf:params:oauth:grant-type:device_code'; client_id = 'eirp-cli'; device_code = $device.device_code }
+      } catch { if ("$($_.ErrorDetails.Message)" -notmatch 'authorization_pending|slow_down') { throw } }
+    }
+    $part = $answer.access_token.Split('.')[1].Replace('-', '+').Replace('_', '/')
+    $who = ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($part.PadRight([Math]::Ceiling($part.Length / 4) * 4, '='))) | ConvertFrom-Json).preferred_username
+    if ($who -ne $user) { throw "El navegador tenía abierta la sesión de '$who'. Ciérrala, o abre el enlace en una ventana privada." }
+  }
+  $cache[$user] = @{ token = $answer.access_token; until = (Get-Date).AddSeconds($answer.expires_in - 30) }
+  Get-Token $user
+}
+```
+
+Por ejemplo, para reprocesar todos los fallos pendientes y ver sus decisiones:
+
+```powershell
+$open = (Invoke-RestMethod 'http://localhost:8080/api/v1/failures?state=OPEN' -Headers (Get-Token operator)).items
+$request = @{ failureIds = @($open.id); reason = 'Oracle recuperado' } | ConvertTo-Json
+(Invoke-RestMethod http://localhost:8080/api/v1/failures/replays -Method Post -Body $request -ContentType application/json -Headers (Get-Token operator)).results
+(Invoke-RestMethod http://localhost:8080/api/v1/audit -Headers (Get-Token auditor)).items | Select-Object operatorName, action, reason
+```
+
+El token dura 5 minutos y la función lo reutiliza mientras sirva. Si la consola está abierta como `operator` en el mismo navegador, Keycloak ya te reconoce y solo pide la aprobación. Para identificarte como otra persona, copia el enlace en una ventana privada.

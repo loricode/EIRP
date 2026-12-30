@@ -2,7 +2,7 @@
 
 Plataforma para observar, diagnosticar y recuperar flujos entre servicios distribuidos. Incluye un flujo de negocio simulado, la reserva de inventario para órdenes, sobre el que se provocan fallos reales.
 
-Es un proyecto de aprendizaje y portafolio en construcción. Están terminadas las etapas 1, el flujo de eventos; 2, la recuperación de fallos; 3, la observabilidad; 4, la entrada única y la resiliencia; y 5, los incidentes y el catálogo. El resto está en la [hoja de ruta](docs/hoja-de-ruta.md).
+Es un proyecto de aprendizaje y portafolio en construcción. Están terminadas las etapas 1, el flujo de eventos; 2, la recuperación de fallos; 3, la observabilidad; 4, la entrada única y la resiliencia; 5, los incidentes y el catálogo; y 6, la consola de operaciones. El resto está en la [hoja de ruta](docs/hoja-de-ruta.md).
 
 ## Qué garantiza hoy
 
@@ -15,17 +15,17 @@ Es un proyecto de aprendizaje y portafolio en construcción. Están terminadas l
 - Un servicio lento o caído no retrasa a los demás: el gateway corta la espera, deja de llamarlo mientras falle y vuelve solo.
 - Un problema abre un incidente sin que nadie esté mirando, con su contexto y a qué más afecta. También si lo que falla son las alertas.
 - Un cliente que envía demasiadas peticiones no afecta al resto.
+- Quien atiende un problema lo ve en pantalla en segundos, y ningún token llega a su navegador.
 - Todas las API exigen un token, y cada función tiene solo los permisos que necesita.
 
 Cada garantía tiene una prueba que provoca el fallo correspondiente.
-
-Para verlo en marcha, sigue la [demostración](docs/demostracion.md): un fallo provocado, seguido en las trazas y recuperado.
 
 ## Requisitos
 
 - Docker Desktop con al menos 7 GB de memoria.
 - Java 21 para ejecutar las pruebas. Gradle se descarga solo.
-- Python 3.12 para las pruebas de fallo.
+- Node.js 24 para las pruebas de la consola.
+- Python 3.12 y Microsoft Edge para las pruebas de fallo.
 
 ## Arranque
 
@@ -35,30 +35,15 @@ Copia `.env.example` a `.env`, cambia las contraseñas y ejecuta:
 docker compose up -d --build --wait
 ```
 
-Si vienes de las etapas 2, 3 o 4, añade antes a `.env` las variables que falten de `.env.example`; tus datos se conservan. Si vienes de la etapa 1, añade todas las variables nuevas de `.env.example` y ejecuta `docker compose down -v`, que borra los datos locales: RabbitMQ y Oracle necesitan crearse de nuevo.
+Si vienes de las etapas 2 a 5, añade antes a `.env` las variables que falten de `.env.example`; tus datos se conservan. Si vienes de la etapa 1, añade todas las variables nuevas de `.env.example` y ejecuta `docker compose down -v`, que borra los datos locales: RabbitMQ y Oracle necesitan crearse de nuevo.
 
-Registra una orden como `demo-store` y consulta su evento como `operator`:
+Abre la consola en http://localhost:4200 y entra como `operator`, con la contraseña `DEMO_USER_PASSWORD` de tu `.env`. Los demás usuarios de ejemplo son `viewer`, que solo consulta; `auditor`, que solo ve la auditoría; y `maintainer`, que aplica cambios de configuración y no usa la consola.
 
-```powershell
-$cfg = Get-Content .env | Where-Object { $_ -match '^\w+=' } | ConvertFrom-StringData
-$tokens = 'http://localhost:8180/realms/eirp/protocol/openid-connect/token'
-$store = (Invoke-RestMethod $tokens -Method Post -Body @{ grant_type = 'client_credentials'
-  client_id = 'demo-store'; client_secret = $cfg.DEMO_CLIENT_SECRET }).access_token
-$operator = (Invoke-RestMethod $tokens -Method Post -Body @{ grant_type = 'password'
-  client_id = 'eirp-cli'; username = 'operator'; password = $cfg.DEMO_USER_PASSWORD }).access_token
-
-$body = '{"customerId":"CUST-001","lines":[{"sku":"KEYBOARD-01","quantity":2}]}'
-$order = Invoke-RestMethod http://localhost:8080/api/v1/orders -Method Post -Body $body `
-  -ContentType application/json -Headers @{ Authorization = "Bearer $store"; 'Idempotency-Key' = [guid]::NewGuid() }
-Start-Sleep 2
-Invoke-RestMethod "http://localhost:8080/api/v1/events/$($order.eventId)" `
-  -Headers @{ Authorization = "Bearer $operator" } | ConvertTo-Json -Depth 5
-```
-
-Los tokens duran 5 minutos. Los usuarios de ejemplo son `operator`, `viewer`, `auditor` y `maintainer`.
+Para registrar órdenes y ver qué ocurre cuando algo falla, sigue la [demostración](docs/demostracion.md). Allí se explica también cómo [usar las API desde la terminal](docs/demostracion.md#desde-la-terminal).
 
 | Servicio | Dirección |
 | --- | --- |
+| Consola de operaciones | http://localhost:4200 |
 | Órdenes | http://localhost:8080/api/v1/orders |
 | Eventos | http://localhost:8080/api/v1/events/{eventId} |
 | Fallos y reprocesos | http://localhost:8080/api/v1/failures |
@@ -103,6 +88,7 @@ Medido el 30-12-2026. La suma de las filas difiere del total por el redondeo:
 | config-server | 0,2 GB |
 | DynamoDB Local | 0,1 GB |
 | RabbitMQ | 0,1 GB |
+| web-console | 0,1 GB |
 | **Total** | **5,2 GB** |
 
 ## Documentación
@@ -114,6 +100,7 @@ Medido el 30-12-2026. La suma de las filas difiere del total por el redondeo:
 - [Guía de la etapa 3](docs/etapas/03-observabilidad.md)
 - [Guía de la etapa 4](docs/etapas/04-entrada-y-resiliencia.md)
 - [Guía de la etapa 5](docs/etapas/05-incidentes-y-catalogo.md)
+- [Guía de la etapa 6](docs/etapas/06-consola-de-operaciones.md)
 - [Guías de actuación](docs/guias-de-actuacion.md)
 - [Demostración](docs/demostracion.md)
 - [Especificación de la etapa 1](openspec/changes/archive/2026-12-29-order-event-backbone/)

@@ -5,6 +5,10 @@
 !gradle
 !contracts
 !catalog
+!console
 !services
 services/*/build
 services/*/bin
+console/*/node_modules
+console/app/dist
+console/app/.angular

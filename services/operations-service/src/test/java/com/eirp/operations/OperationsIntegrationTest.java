@@ -40,6 +40,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.amqp.core.AmqpAdmin;
+import org.springframework.amqp.core.Binding;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.core.MessageBuilder;
 import org.springframework.amqp.core.Queue;
@@ -520,6 +521,27 @@ class OperationsIntegrationTest {
         sendDeadLetterInTrace(event, 1, secondTrace);
         await().atMost(LIMIT).until(() -> stateOf(id).equals("OPEN"));
         assertThat(traceOf(id)).as("ahora falló en otra traza").isEqualTo(secondTrace);
+    }
+
+    @Test
+    void notifiesOnlyConfirmedChangesAndWithoutTheirData() {
+        // No se borra sola: cada lectura con espera es un consumidor que llega y se va.
+        Queue console = new Queue("console-test", true, false, false);
+        amqp.declareQueue(console);
+        amqp.declareBinding(new Binding(
+                console.getName(), Binding.DestinationType.QUEUE, "operations.changes", "", null));
+        while (rabbit.receive(console.getName(), 600) != null) {
+            // Avisos de las pruebas anteriores que aún se estaban juntando.
+        }
+        String id = fail(UUID.randomUUID());
+        assertThat(new String(rabbit.receive(console.getName(), 5_000).getBody(), StandardCharsets.UTF_8))
+                .isIn("{\"changes\":[{\"type\":\"failure\",\"id\":\"" + id + "\"}]}",
+                        "{\"changes\":[{\"id\":\"" + id + "\",\"type\":\"failure\"}]}");
+
+        doThrow(new DataAccessResourceFailureException("simulated")).when(audit).append(any(), any(), any(), any(), any());
+        assertThat(replay(OPERATOR, "retry", id)).hasStatus(503);
+        assertThat(rabbit.receive(console.getName(), 1_500)).as("la decisión se deshizo").isNull();
+        amqp.deleteQueue(console.getName());
     }
 
     @Test

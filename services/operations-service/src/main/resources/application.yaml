@@ -163,6 +163,7 @@ eirp:
       order-service: ${ORDER_SERVICE_URL:http://localhost:8081}
       event-processor: ${eirp.event-processor.url}
       operations-service: http://localhost:${server.port}
+      web-console: ${WEB_CONSOLE_URL:http://localhost:4201}
       dynamodb: ${DYNAMODB_URL:http://localhost:8000}
       keycloak: ${KEYCLOAK_URL:http://localhost:8180}
       observability: ${GRAFANA_URL:http://localhost:3000}

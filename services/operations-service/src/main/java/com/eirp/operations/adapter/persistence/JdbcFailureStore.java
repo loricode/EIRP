@@ -3,6 +3,7 @@ package com.eirp.operations.adapter.persistence;
 import com.eirp.operations.adapter.telemetry.Traces;
 import com.eirp.operations.application.FailureStore;
 import com.eirp.operations.application.Operator;
+import com.eirp.operations.change.Change;
 import com.eirp.operations.domain.DeadLetter;
 import com.eirp.operations.domain.Failure;
 import com.eirp.operations.domain.FailureState;
@@ -18,6 +19,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -32,11 +34,13 @@ class JdbcFailureStore implements FailureStore {
     private final JdbcClient jdbc;
     private final Clock clock;
     private final Traces traces;
+    private final ApplicationEventPublisher events;
 
-    JdbcFailureStore(JdbcClient jdbc, Clock clock, Traces traces) {
+    JdbcFailureStore(JdbcClient jdbc, Clock clock, Traces traces, ApplicationEventPublisher events) {
         this.jdbc = jdbc;
         this.clock = clock;
         this.traces = traces;
+        this.events = events;
     }
 
     @Override
@@ -63,6 +67,7 @@ class JdbcFailureStore implements FailureStore {
                     .param("now", utc(failure.failedAt()))
                     .param("traceContext", traces.receivedContext(), Types.VARCHAR)
                     .update();
+            changed(failure);
             return true;
         } catch (DuplicateKeyException e) {
             return false;
@@ -105,6 +110,11 @@ class JdbcFailureStore implements FailureStore {
                 .param("traceContext", failedAgain ? traces.receivedContext() : null, Types.VARCHAR)
                 .param("id", failure.id().toString())
                 .update();
+        changed(failure);
+    }
+
+    private void changed(Failure failure) {
+        events.publishEvent(new Change(Change.Type.FAILURE, failure.id().toString()));
     }
 
     @Override

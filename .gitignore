@@ -16,5 +16,7 @@ bin/
 
 # Otros
 node_modules/
+console/app/dist/
+console/app/.angular/
 __pycache__/
 *.log

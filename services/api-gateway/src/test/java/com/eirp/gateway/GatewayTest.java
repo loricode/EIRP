@@ -116,6 +116,8 @@ class GatewayTest {
         assertThat(seen).containsAllEntriesOf(Map.of(
                 "uri", "POST /api/v1/orders", "body", ORDER, "Authorization", token,
                 "Idempotency-Key", "key", "X-Correlation-Id", "corr-1"));
+        assertThat(spans.all()).as("se encuentra con el identificador del cliente").anySatisfy(span ->
+                assertThat(span.getAttributes().asMap().toString()).contains("eirp.correlation_id=corr-1"));
 
         ORDERS.behaviour = exchange -> answer(exchange, 400, "{\"violations\":[]}");
         HttpResponse<String> invalid = send(post(token));

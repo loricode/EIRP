@@ -39,6 +39,28 @@ services:
     depends_on:
       config-server: { condition: service_healthy, required: false }
 
+  # Lo que usa una persona. Guarda las sesiones y llama a las API a través del gateway.
+  web-console:
+    <<: *service
+    image: eirp/web-console:local
+    build: { context: ., dockerfile: infra/docker/console.Dockerfile }
+    mem_limit: 192m
+    environment:
+      # La salud y la versión se ofrecen en un puerto interno, que no se publica.
+      SERVER_PORT: 4201
+      PUBLIC_URL: http://localhost:${CONSOLE_PORT:-4200}
+      TOKEN_ISSUER: http://localhost:${KEYCLOAK_PORT:-8180}/realms/eirp
+      IDENTITY_URL: http://keycloak:8080/realms/eirp
+      CONSOLE_CLIENT_SECRET: ${CONSOLE_CLIENT_SECRET:?Falta en .env}
+      API_GATEWAY_URL: http://api-gateway:8080
+      GRAFANA_PUBLIC_URL: http://localhost:${GRAFANA_PORT:-3000}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: ${RABBITMQ_USER}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+      TELEMETRY_URL: http://observability:4318
+      TELEMETRY_ENABLED: ${TELEMETRY_ENABLED:-true}
+    ports: ["127.0.0.1:${CONSOLE_PORT:-4200}:4200"]
+
   config-server:
     <<: *service
     image: eirp/config-server:local
@@ -105,7 +127,7 @@ services:
     mem_limit: 1g
     environment:
       # Súbela al cambiar infra/keycloak: si no, Compose conserva el contenedor y no se importa el cambio.
-      EIRP_REALM_VERSION: "5"
+      EIRP_REALM_VERSION: "6"
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?Falta en .env}
       KC_HOSTNAME: http://localhost:${KEYCLOAK_PORT:-8180}
@@ -114,6 +136,8 @@ services:
       DEMO_USER_PASSWORD: ${DEMO_USER_PASSWORD:?Falta en .env}
       DEMO_CLIENT_SECRET: ${DEMO_CLIENT_SECRET:?Falta en .env}
       OPERATIONS_CLIENT_SECRET: ${OPERATIONS_CLIENT_SECRET:?Falta en .env}
+      CONSOLE_CLIENT_SECRET: ${CONSOLE_CLIENT_SECRET:?Falta en .env}
+      CONSOLE_URL: http://localhost:${CONSOLE_PORT:-4200}
     ports: ["127.0.0.1:${KEYCLOAK_PORT:-8180}:8080"]
     volumes: [./infra/keycloak:/opt/keycloak/data/import:ro]
     healthcheck:
@@ -216,6 +240,7 @@ services:
       DYNAMODB_URL: http://dynamodb:8000
       KEYCLOAK_URL: http://keycloak:8080
       GRAFANA_URL: http://observability:3000
+      WEB_CONSOLE_URL: http://web-console:4201
       TOKEN_URI: http://keycloak:8080/realms/eirp/protocol/openid-connect/token
       EVENT_PROCESSOR_URL: http://event-processor:8082
       RABBITMQ_HOST: rabbitmq

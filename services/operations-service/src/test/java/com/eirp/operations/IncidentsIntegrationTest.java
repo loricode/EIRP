@@ -94,7 +94,7 @@ class IncidentsIntegrationTest {
         registry.add("spring.security.oauth2.client.provider.identity.token-uri", () -> stub + "/token");
         registry.add("spring.security.oauth2.client.registration.event-processor.client-secret", () -> "secret");
         for (String component : List.of("api-gateway", "config-server", "order-service", "event-processor",
-                "operations-service", "dynamodb", "keycloak", "observability")) {
+                "operations-service", "web-console", "dynamodb", "keycloak", "observability")) {
             registry.add("eirp.catalog.addresses." + component, () -> stub + "/" + component);
         }
     }
@@ -439,7 +439,7 @@ class IncidentsIntegrationTest {
         assertThat(get(AUDITOR, "/api/v1/catalog/components")).hasStatus(403);
         assertThat(read(detail("order-service"), "$.incident.state")).isEqualTo("OPEN");
         assertThat(get(VIEWER, "/actuator/info")).hasStatus(403);
-        assertThat(read(get(IDENTITY.bearer("m", "metrics:read"), "/actuator/info"), "$.build.version")).isEqualTo("0.5.0");
+        assertThat(read(get(IDENTITY.bearer("m", "metrics:read"), "/actuator/info"), "$.build.version")).isEqualTo("0.6.0");
     }
 
     @Test
@@ -451,7 +451,7 @@ class IncidentsIntegrationTest {
         MvcTestResult list = get(VIEWER, "/api/v1/catalog/components");
         assertThat(this.<List<String>>value(list, "$.items[?(@.health.status=='UP')].component.name"))
                 .as("Oracle y RabbitMQ son reales; DynamoDB contesta aunque rechace la petición")
-                .hasSize(9).contains("oracle", "rabbitmq", "dynamodb").doesNotContain("keycloak");
+                .hasSize(10).contains("oracle", "rabbitmq", "dynamodb").doesNotContain("keycloak");
         assertThat(this.<List<String>>value(list, "$.items[?(@.component.kind=='INFRASTRUCTURE')].version")).containsOnlyNulls();
         assertThat(read(get(VIEWER, "/api/v1/catalog/components/order-service"), "$.version")).isEqualTo("order-service-9");
         assertThat(CREDENTIALS.get("order-service")).isEqualTo("Bearer service-token");
