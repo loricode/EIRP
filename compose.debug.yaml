@@ -1,0 +1,11 @@
+# Abre los puertos internos para depurar o para probar un servicio sin pasar por el gateway:
+#   docker compose -f compose.yaml -f compose.debug.yaml up -d
+services:
+  order-service:
+    ports: ["127.0.0.1:${ORDER_SERVICE_PORT:-8081}:8081"]
+  event-processor:
+    ports: ["127.0.0.1:${EVENT_PROCESSOR_PORT:-8082}:8082"]
+  operations-service:
+    ports: ["127.0.0.1:${OPERATIONS_SERVICE_PORT:-8083}:8083"]
+  config-server:
+    ports: ["127.0.0.1:${CONFIG_SERVER_PORT:-8888}:8888"]

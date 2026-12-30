@@ -106,7 +106,7 @@ Las consultas SQL se registran sin valores, no se añaden cabeceras ni cuerpos, 
 
 <details><summary>¿Qué limitaciones tiene esta solución?</summary>
 
-- Quien llama puede enviar una cabecera `traceparent` que pida no registrar su petición. Lo resolverá el gateway de la etapa 4.
+- Quien llama puede enviar una cabecera `traceparent` que pida no registrar su petición. Lo resolvió el gateway de la etapa 4, que inicia una traza propia.
 - La duración de la orden completa compara los relojes de dos servicios.
 - Los percentiles son estimaciones: su precisión depende de los intervalos.
 - Toda la pila está en un contenedor, sin alta disponibilidad, y sus datos se pierden al recrearlo.

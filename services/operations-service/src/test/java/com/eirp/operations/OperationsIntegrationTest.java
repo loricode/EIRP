@@ -182,6 +182,24 @@ class OperationsIntegrationTest {
     }
 
     @Test
+    void answersInTimeWhenAnotherOperatorHoldsTheFailure() {
+        String id = fail(UUID.randomUUID());
+        TransactionTemplate other = new TransactionTemplate(transaction.getTransactionManager());
+        other.setTimeout(60);
+        other.executeWithoutResult(status -> {
+            app.sql("SELECT state FROM failed_event WHERE failure_id = :id FOR UPDATE").param("id", id)
+                    .query(String.class).single();
+            long start = System.nanoTime();
+            assertThat(java.util.concurrent.CompletableFuture.supplyAsync(() -> discard(OPERATOR, "test", id)).join())
+                    .hasStatus(503);
+            // Antes de los 5 s que tardaría en cortarse la conexión.
+            assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofMillis(4_500));
+        });
+
+        assertThat(discard(OPERATOR, "test", id).getResponse().getStatus()).isBetween(200, 204);
+    }
+
+    @Test
     void ignoresCopiesOfAKnownFailure() {
         UUID event = UUID.randomUUID();
         String id = fail(event);

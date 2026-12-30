@@ -1,0 +1,30 @@
+server:
+  port: 8888
+  shutdown: graceful
+
+spring:
+  application:
+    name: config-server
+  profiles:
+    # Lee archivos de una carpeta. Con un repositorio Git remoto, su caída impediría cambiar valores.
+    active: native
+  cloud:
+    config:
+      server:
+        native:
+          search-locations: file:${CONFIG_DIR:../../config}/
+  security:
+    user:
+      name: config
+      # Sin valor por defecto: no arranca sin contraseña.
+      password: ${CONFIG_SERVER_PASSWORD}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true

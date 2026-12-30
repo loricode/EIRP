@@ -21,7 +21,8 @@ public class OutboxRelay {
         this.publisher = publisher;
     }
 
-    @Transactional
+    /** Más plazo que una petición: espera hasta 5 s las confirmaciones de RabbitMQ con las filas bloqueadas. */
+    @Transactional(timeout = 15)
     public Batch publishBatch(int size) {
         List<PendingEvent> pending = outbox.lockPending(size);
         if (pending.isEmpty()) {

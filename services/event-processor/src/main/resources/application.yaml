@@ -5,14 +5,44 @@ server:
 spring:
   application:
     name: event-processor
+  config:
+    # Opcional: sin config-server el servicio arranca con los valores de este archivo.
+    import: optional:configserver:${CONFIG_URL:http://localhost:8888}
+  cloud:
+    config:
+      enabled: ${CONFIG_ENABLED:true}
+      username: config
+      password: ${CONFIG_SERVER_PASSWORD:}
+      request-connect-timeout: 1000
+      request-read-timeout: 3000
+  # Plazos: cada espera debe terminar antes que la de quien la llama. El gateway espera 8 s.
+  jdbc:
+    template:
+      query-timeout: 3s
+  transaction:
+    # Dentro de una transacción, este plazo sustituye al de cada consulta.
+    default-timeout: 4s
   datasource:
     url: ${FULFILLMENT_DB_URL:jdbc:oracle:thin:@//localhost:1521/FREEPDB1}
     username: ${FULFILLMENT_DB_USER:FULFILLMENT}
     password: ${FULFILLMENT_DB_PASSWORD:}
     hikari:
       maximum-pool-size: 10
-      connection-timeout: 3000
+      connection-timeout: 2000
+      validation-timeout: 1000
+      data-source-properties:
+        "[oracle.net.CONNECT_TIMEOUT]": 2000
+        # Si Oracle no atiende la cancelación de una consulta, se cierra la conexión. Ocurre si está colgado, y en
+        # esta imagen también mientras espera un bloqueo (DISABLE_OOB=ON en su sqlnet.ora).
+        "[oracle.jdbc.ReadTimeout]": 5000
   flyway:
+    # Conexión propia: una migración puede tardar más que el plazo de una petición.
+    url: ${spring.datasource.url}
+    user: ${spring.datasource.username}
+    password: ${spring.datasource.password}
+    jdbc-properties:
+      "[oracle.net.CONNECT_TIMEOUT]": 2000
+      "[oracle.jdbc.ReadTimeout]": 60000
     # db/demo añade inventario de ejemplo; no se incluye fuera del entorno local.
     locations: ${FLYWAY_LOCATIONS:classpath:db/migration,classpath:db/demo}
   rabbitmq:
@@ -21,6 +51,8 @@ spring:
     username: ${RABBITMQ_USER:}
     password: ${RABBITMQ_PASSWORD:}
     connection-timeout: 3s
+    channel-rpc-timeout: 5s
+    requested-heartbeat: 10s
     publisher-confirm-type: correlated
     publisher-returns: true
     template:
@@ -86,6 +118,10 @@ management:
     web:
       exposure:
         include: health,prometheus,metrics
+  health:
+    config:
+      # Que falte config-server no es un fallo del servicio.
+      enabled: false
   endpoint:
     health:
       probes:

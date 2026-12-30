@@ -1,0 +1,10 @@
+spring:
+  datasource:
+    hikari:
+      maximum-pool-size: 10
+      connection-timeout: 2000
+
+eirp:
+  outbox:
+    interval: 500ms
+    batch-size: 50

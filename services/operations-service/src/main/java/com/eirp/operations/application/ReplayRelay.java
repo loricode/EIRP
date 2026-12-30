@@ -26,7 +26,8 @@ public class ReplayRelay {
         this.clock = clock;
     }
 
-    @Transactional
+    /** Más plazo que una petición: espera hasta 5 s las confirmaciones de RabbitMQ con las filas bloqueadas. */
+    @Transactional(timeout = 15)
     public Batch publishBatch(int size) {
         List<PendingReplay> pending = failures.lockPendingReplays(size);
         if (pending.isEmpty()) {

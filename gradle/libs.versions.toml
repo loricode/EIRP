@@ -1,5 +1,8 @@
 [versions]
 spring-boot = "4.2.1"
+spring-cloud = "2026.0.1"
+resilience4j = "2.4.0"
+bucket4j = "8.24.0"
 aws-sdk = "2.61.8"
 json-schema = "3.0.9"
 archunit = "1.5.1"
@@ -8,6 +11,11 @@ opentelemetry-logback = "2.34.0-alpha"
 
 [libraries]
 spring-boot-bom = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "spring-boot" }
+spring-cloud-bom = { module = "org.springframework.cloud:spring-cloud-dependencies", version.ref = "spring-cloud" }
+resilience4j-circuitbreaker = { module = "io.github.resilience4j:resilience4j-circuitbreaker", version.ref = "resilience4j" }
+resilience4j-bulkhead = { module = "io.github.resilience4j:resilience4j-bulkhead", version.ref = "resilience4j" }
+resilience4j-micrometer = { module = "io.github.resilience4j:resilience4j-micrometer", version.ref = "resilience4j" }
+bucket4j = { module = "com.bucket4j:bucket4j_jdk17-core", version.ref = "bucket4j" }
 aws-bom = { module = "software.amazon.awssdk:bom", version.ref = "aws-sdk" }
 aws-dynamodb = { module = "software.amazon.awssdk:dynamodb" }
 aws-http = { module = "software.amazon.awssdk:url-connection-client" }

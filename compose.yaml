@@ -15,7 +15,41 @@ x-tokens: &tokens
   TOKEN_ISSUER: http://localhost:${KEYCLOAK_PORT:-8180}/realms/eirp
   TOKEN_JWKS_URI: http://keycloak:8080/realms/eirp/protocol/openid-connect/certs
 
+# Credenciales para leer la configuración central. Si no responde, cada servicio usa sus propios valores.
+x-config: &config
+  CONFIG_URL: http://config-server:8888
+  CONFIG_SERVER_PASSWORD: ${CONFIG_SERVER_PASSWORD:?Falta en .env}
+
 services:
+  # Única entrada a las API. Los demás servicios no publican puertos: compose.debug.yaml los abre.
+  api-gateway:
+    <<: *service
+    image: eirp/api-gateway:local
+    build: { context: ., dockerfile: infra/docker/Dockerfile, args: { SERVICE: api-gateway } }
+    environment:
+      <<: [*tokens, *config]
+      SERVER_PORT: 8080
+      TELEMETRY_URL: http://observability:4318
+      TELEMETRY_ENABLED: ${TELEMETRY_ENABLED:-true}
+      ORDER_SERVICE_URL: http://order-service:8081
+      EVENT_PROCESSOR_URL: http://event-processor:8082
+      OPERATIONS_SERVICE_URL: http://operations-service:8083
+    ports: ["127.0.0.1:${GATEWAY_PORT:-8080}:8080"]
+    # Solo la configuración: puede arrancar antes que los servicios, y responde 503 hasta que estén.
+    depends_on:
+      config-server: { condition: service_healthy, required: false }
+
+  config-server:
+    <<: *service
+    image: eirp/config-server:local
+    build: { context: ., dockerfile: infra/docker/Dockerfile, args: { SERVICE: config-server } }
+    mem_limit: 384m
+    environment:
+      SERVER_PORT: 8888
+      CONFIG_DIR: /config
+      CONFIG_SERVER_PASSWORD: ${CONFIG_SERVER_PASSWORD:?Falta en .env}
+    volumes: ["${CONFIG_DIR:-./config}:/config:ro"]
+
   oracle:
     image: gvenzl/oracle-free:23-slim-faststart
     mem_limit: 2500m
@@ -70,6 +104,8 @@ services:
     command: ["start-dev", "--import-realm"]
     mem_limit: 1g
     environment:
+      # Súbela al cambiar infra/keycloak: si no, Compose conserva el contenedor y no se importa el cambio.
+      EIRP_REALM_VERSION: "4"
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?Falta en .env}
       KC_HOSTNAME: http://localhost:${KEYCLOAK_PORT:-8180}
@@ -120,7 +156,7 @@ services:
     image: eirp/order-service:local
     build: { context: ., dockerfile: infra/docker/Dockerfile, args: { SERVICE: order-service } }
     environment:
-      <<: *tokens
+      <<: [*tokens, *config]
       SERVER_PORT: 8081
       TELEMETRY_URL: http://observability:4318
       TELEMETRY_ENABLED: ${TELEMETRY_ENABLED:-true}
@@ -129,8 +165,8 @@ services:
       RABBITMQ_HOST: rabbitmq
       RABBITMQ_USER: ${RABBITMQ_USER}
       RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
-    ports: ["127.0.0.1:${ORDER_SERVICE_PORT:-8081}:8081"]
     depends_on:
+      config-server: { condition: service_healthy, required: false }
       oracle: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }
 
@@ -139,7 +175,7 @@ services:
     image: eirp/event-processor:local
     build: { context: ., dockerfile: infra/docker/Dockerfile, args: { SERVICE: event-processor } }
     environment:
-      <<: *tokens
+      <<: [*tokens, *config]
       SERVER_PORT: 8082
       TELEMETRY_URL: http://observability:4318
       TELEMETRY_ENABLED: ${TELEMETRY_ENABLED:-true}
@@ -150,8 +186,8 @@ services:
       RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
       DYNAMODB_ENDPOINT: http://dynamodb:8000
       RETRY_DELAYS: ${RETRY_DELAYS:-5s,30s,120s}
-    ports: ["127.0.0.1:${EVENT_PROCESSOR_PORT:-8082}:8082"]
     depends_on:
+      config-server: { condition: service_healthy, required: false }
       oracle: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }
       dynamodb: { condition: service_started }
@@ -161,7 +197,7 @@ services:
     image: eirp/operations-service:local
     build: { context: ., dockerfile: infra/docker/Dockerfile, args: { SERVICE: operations-service } }
     environment:
-      <<: *tokens
+      <<: [*tokens, *config]
       SERVER_PORT: 8083
       TELEMETRY_URL: http://observability:4318
       TELEMETRY_ENABLED: ${TELEMETRY_ENABLED:-true}
@@ -174,8 +210,8 @@ services:
       RABBITMQ_HOST: rabbitmq
       RABBITMQ_USER: ${RABBITMQ_USER}
       RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
-    ports: ["127.0.0.1:${OPERATIONS_SERVICE_PORT:-8083}:8083"]
     depends_on:
+      config-server: { condition: service_healthy, required: false }
       oracle: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }
 

@@ -200,9 +200,9 @@
    ]
   },
   {
-   "id": 5,
+   "id": 22,
    "type": "row",
-   "title": "Peticiones y eventos",
+   "title": "Entrada y protección",
    "collapsed": false,
    "panels": [],
    "gridPos": {
@@ -213,10 +213,243 @@
    }
   },
   {
-   "id": 6,
+   "id": 23,
    "gridPos": {
     "x": 0,
     "y": 10,
+    "w": 10,
+    "h": 8
+   },
+   "type": "state-timeline",
+   "title": "Disyuntores",
+   "description": "Abierto: el gateway no llama al servicio y responde 503. Probando: deja pasar unas pocas peticiones.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "0": {
+         "text": "Cerrado",
+         "color": "green",
+         "index": 0
+        },
+        "1": {
+         "text": "Probando",
+         "color": "yellow",
+         "index": 1
+        },
+        "2": {
+         "text": "Abierto",
+         "color": "red",
+         "index": 2
+        }
+       }
+      }
+     ],
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "green",
+        "value": null
+       },
+       {
+        "color": "yellow",
+        "value": 1
+       },
+       {
+        "color": "red",
+        "value": 2
+       }
+      ]
+     },
+     "custom": {
+      "fillOpacity": 70,
+      "lineWidth": 0
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "showValue": "auto",
+    "mergeValues": true,
+    "rowHeight": 0.8,
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom",
+     "showLegend": false
+    },
+    "tooltip": {
+     "mode": "single"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "2 * max by (name) (resilience4j_circuitbreaker_state{state=\"open\"}) + max by (name) (resilience4j_circuitbreaker_state{state=\"half_open\"})",
+     "legendFormat": "{{name}}",
+     "exemplar": false
+    }
+   ]
+  },
+  {
+   "id": 24,
+   "gridPos": {
+    "x": 10,
+    "y": 10,
+    "w": 8,
+    "h": 8
+   },
+   "type": "timeseries",
+   "title": "Peticiones rechazadas por el gateway",
+   "description": "Por motivo. El destino está en la etiqueta destination de la métrica y en la traza.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "ops",
+     "min": 0,
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 0,
+      "showPoints": "never"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "sum by (reason) (rate(eirp_gateway_rejections_total[1m]))",
+     "legendFormat": "{{reason}}",
+     "exemplar": false
+    }
+   ]
+  },
+  {
+   "id": 25,
+   "gridPos": {
+    "x": 18,
+    "y": 10,
+    "w": 6,
+    "h": 8
+   },
+   "type": "stat",
+   "title": "Origen de la configuración",
+   "description": "Un servicio que arranca sin config-server usa los valores incluidos en su versión hasta el siguiente reinicio.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "prometheus"
+   },
+   "fieldConfig": {
+    "defaults": {
+     "mappings": [
+      {
+       "type": "value",
+       "options": {
+        "1": {
+         "text": "Central",
+         "color": "green",
+         "index": 0
+        },
+        "0": {
+         "text": "Su versión",
+         "color": "orange",
+         "index": 1
+        }
+       }
+      }
+     ],
+     "color": {
+      "mode": "thresholds"
+     },
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "orange",
+        "value": null
+       },
+       {
+        "color": "green",
+        "value": 1
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "graphMode": "none",
+    "colorMode": "value",
+    "textMode": "value_and_name",
+    "orientation": "horizontal",
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    }
+   },
+   "targets": [
+    {
+     "refId": "A",
+     "datasource": {
+      "type": "prometheus",
+      "uid": "prometheus"
+     },
+     "expr": "min by (service_name) (eirp_config_central)",
+     "legendFormat": "{{service_name}}",
+     "exemplar": false
+    }
+   ]
+  },
+  {
+   "id": 5,
+   "type": "row",
+   "title": "Peticiones y eventos",
+   "collapsed": false,
+   "panels": [],
+   "gridPos": {
+    "x": 0,
+    "y": 18,
+    "w": 24,
+    "h": 1
+   }
+  },
+  {
+   "id": 6,
+   "gridPos": {
+    "x": 0,
+    "y": 19,
     "w": 6,
     "h": 8
    },
@@ -265,7 +498,7 @@
    "id": 7,
    "gridPos": {
     "x": 6,
-    "y": 10,
+    "y": 19,
     "w": 6,
     "h": 8
    },
@@ -314,7 +547,7 @@
    "id": 8,
    "gridPos": {
     "x": 12,
-    "y": 10,
+    "y": 19,
     "w": 6,
     "h": 8
    },
@@ -383,7 +616,7 @@
    "id": 9,
    "gridPos": {
     "x": 18,
-    "y": 10,
+    "y": 19,
     "w": 6,
     "h": 8
    },
@@ -456,7 +689,7 @@
    "panels": [],
    "gridPos": {
     "x": 0,
-    "y": 18,
+    "y": 27,
     "w": 24,
     "h": 1
    }
@@ -465,7 +698,7 @@
    "id": 11,
    "gridPos": {
     "x": 0,
-    "y": 19,
+    "y": 28,
     "w": 6,
     "h": 8
    },
@@ -514,7 +747,7 @@
    "id": 12,
    "gridPos": {
     "x": 6,
-    "y": 19,
+    "y": 28,
     "w": 6,
     "h": 8
    },
@@ -563,7 +796,7 @@
    "id": 13,
    "gridPos": {
     "x": 12,
-    "y": 19,
+    "y": 28,
     "w": 6,
     "h": 8
    },
@@ -612,7 +845,7 @@
    "id": 14,
    "gridPos": {
     "x": 18,
-    "y": 19,
+    "y": 28,
     "w": 6,
     "h": 8
    },
@@ -671,7 +904,7 @@
    "id": 15,
    "gridPos": {
     "x": 0,
-    "y": 27,
+    "y": 36,
     "w": 6,
     "h": 8
    },
@@ -720,7 +953,7 @@
    "id": 16,
    "gridPos": {
     "x": 6,
-    "y": 27,
+    "y": 36,
     "w": 6,
     "h": 8
    },
@@ -769,7 +1002,7 @@
    "id": 17,
    "gridPos": {
     "x": 12,
-    "y": 27,
+    "y": 36,
     "w": 6,
     "h": 8
    },
@@ -818,7 +1051,7 @@
    "id": 18,
    "gridPos": {
     "x": 18,
-    "y": 27,
+    "y": 36,
     "w": 6,
     "h": 8
    },
@@ -871,7 +1104,7 @@
    "panels": [],
    "gridPos": {
     "x": 0,
-    "y": 35,
+    "y": 44,
     "w": 24,
     "h": 1
    }
@@ -880,7 +1113,7 @@
    "id": 20,
    "gridPos": {
     "x": 0,
-    "y": 36,
+    "y": 45,
     "w": 12,
     "h": 10
    },
@@ -916,7 +1149,7 @@
    "id": 21,
    "gridPos": {
     "x": 12,
-    "y": 36,
+    "y": 45,
     "w": 12,
     "h": 10
    },
@@ -940,7 +1173,8 @@
       "type": "loki",
       "uid": "loki"
      },
-     "expr": "{service_name=~\"order-service|event-processor|operations-service\"} | severity_text=~\"WARN|ERROR\"",
+     "maxLines": 200,
+     "expr": "{service_name=~\"api-gateway|order-service|event-processor|operations-service\"} | severity_text=~\"WARN|ERROR\"",
      "queryType": "range"
     }
    ]

@@ -1,0 +1,129 @@
+server:
+  port: 8080
+  shutdown: graceful
+  tomcat:
+    # Máximo sin recibir ningún dato de una petición ya empezada.
+    connection-timeout: 5s
+    keep-alive-timeout: 20s
+
+spring:
+  application:
+    name: api-gateway
+  config:
+    # Opcional: sin config-server el gateway arranca con los valores de este archivo.
+    import: optional:configserver:${CONFIG_URL:http://localhost:8888}
+  cloud:
+    config:
+      enabled: ${CONFIG_ENABLED:true}
+      username: config
+      password: ${CONFIG_SERVER_PASSWORD:}
+      request-connect-timeout: 1000
+      request-read-timeout: 3000
+    gateway:
+      server:
+        webmvc:
+          form-filter:
+            enabled: false
+  threads:
+    virtual:
+      # Esperar a un servicio lento no ocupa un hilo del sistema.
+      enabled: true
+  http:
+    clients:
+      connect-timeout: 1s
+      # Más que cualquier plazo interno de los servicios, y menos que los 10 s prometidos al cliente.
+      read-timeout: 8s
+      imperative:
+        # HttpClientConfiguration desactiva sus reintentos. El del JDK repite consultas y no permite evitarlo.
+        factory: http-components
+  mvc:
+    problemdetails:
+      enabled: true
+
+management:
+  # La telemetría se envía en segundo plano. Si el colector no responde, se descarta lo que no cabe en su cola.
+  tracing:
+    sampling:
+      probability: 1.0
+    baggage:
+      enabled: false
+    export:
+      otlp:
+        enabled: ${TELEMETRY_ENABLED:true}
+  logging:
+    export:
+      otlp:
+        enabled: ${TELEMETRY_ENABLED:true}
+  opentelemetry:
+    resource-attributes:
+      "[service.instance.id]": ${HOSTNAME:${random.uuid}}
+    tracing:
+      export:
+        otlp:
+          endpoint: ${TELEMETRY_URL:http://localhost:4318}/v1/traces
+    logging:
+      export:
+        otlp:
+          endpoint: ${TELEMETRY_URL:http://localhost:4318}/v1/logs
+  otlp:
+    metrics:
+      export:
+        enabled: ${TELEMETRY_ENABLED:true}
+        url: ${TELEMETRY_URL:http://localhost:4318}/v1/metrics
+        step: 10s
+        base-time-unit: seconds
+  observations:
+    enable:
+      spring.security: false
+  metrics:
+    distribution:
+      # Se publican los intervalos, no el percentil: solo así se pueden combinar varias instancias.
+      percentiles-histogram:
+        "[http.server.requests]": true
+      minimum-expected-value:
+        "[http.server.requests]": 5ms
+      maximum-expected-value:
+        "[http.server.requests]": 10s
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus,metrics
+  health:
+    config:
+      # Que falte config-server no es un fallo del servicio.
+      enabled: false
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+eirp:
+  security:
+    # El emisor es la dirección pública de Keycloak; las claves pueden leerse por la interna.
+    issuer: ${TOKEN_ISSUER:http://localhost:8180/realms/eirp}
+    jwks-uri: ${TOKEN_JWKS_URI:${eirp.security.issuer}/protocol/openid-connect/certs}
+    audience: eirp-api
+  gateway:
+    destinations:
+      order-service:
+        url: ${ORDER_SERVICE_URL:http://localhost:8081}
+        paths: ["/api/v1/orders", "/api/v1/orders/**"]
+      event-processor:
+        url: ${EVENT_PROCESSOR_URL:http://localhost:8082}
+        paths: ["/api/v1/events/**"]
+      operations-service:
+        url: ${OPERATIONS_SERVICE_URL:http://localhost:8083}
+        paths: ["/api/v1/failures", "/api/v1/failures/**", "/api/v1/audit"]
+    max-concurrent-calls: 50
+    max-body-size: 256KB
+    upload-timeout: 5s
+    breaker:
+      window: 20
+      minimum-calls: 10
+      failure-percentage: 50
+      slow-call: 3s
+      open-for: 10s
+      trial-calls: 3
+  # Lo único que puede cambiar sin reiniciar: POST /api/v1/config/refresh.
+  limits:
+    standard: { per-second: 50, burst: 100 }
