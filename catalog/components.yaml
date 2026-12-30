@@ -19,6 +19,19 @@ components:
       - { component: config-server, criticality: soft }
       - { component: observability, criticality: soft }
 
+  - name: web-console
+    kind: service
+    description: Consola del operador y avisos en tiempo real
+    owner: operaciones
+    runbook: docs/guias-de-actuacion.md#web-console
+    dependencies:
+      - { component: api-gateway, criticality: hard }
+      # Las sesiones abiertas funcionan hasta que hay que renovarlas.
+      - { component: keycloak, criticality: soft }
+      # Sin ella no hay avisos: la consola consulta más a menudo.
+      - { component: rabbitmq, criticality: soft }
+      - { component: observability, criticality: soft }
+
   - name: config-server
     kind: service
     description: Valores de operación de todos los servicios

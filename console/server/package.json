@@ -1,0 +1,32 @@
+{
+  "name": "eirp-console-server",
+  "version": "0.6.0",
+  "description": "Servidor de la consola: sesión, reenvío al gateway y avisos",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node src/main.ts",
+    "types": "tsc --noEmit",
+    "test": "node --test --test-timeout=30000 \"test/*.test.ts\"",
+    "check": "npm run types && npm test"
+  },
+  "dependencies": {
+    "@fastify/cookie": "11.1.6",
+    "@fastify/static": "11.0.0",
+    "@opentelemetry/exporter-metrics-otlp-http": "0.303.0",
+    "@opentelemetry/resources": "3.2.0",
+    "@opentelemetry/sdk-metrics": "3.2.0",
+    "amqplib": "2.4.5",
+    "fastify": "5.12.10",
+    "openid-client": "6.9.1",
+    "ws": "8.23.4"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "@types/ws": "8.18.2",
+    "typescript": "6.0.3"
+  }
+}

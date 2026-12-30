@@ -1,0 +1,111 @@
+<p class="back"><a routerLink="/incidents">Incidentes</a></p>
+<h1 tabindex="-1">Incidente{{ detail.data() ? ' en ' + detail.data()!.incident.component : '' }}</h1>
+<app-freshness [of]="detail" />
+<p role="status" class="result">{{ result() }}</p>
+@if (problem(); as failed) {
+  <div class="note bad" role="alert">
+    <p>{{ explain(failed) }}</p>
+    @if (failed.correlationId) {
+      <p class="small">Identificador para buscar la petición: <code>{{ failed.correlationId }}</code></p>
+    }
+  </div>
+}
+@if (detail.data(); as view) {
+  @let incident = view.incident;
+  <p class="states"><app-badge [of]="incident.state" /> <app-badge [of]="incident.severity" /></p>
+  @if (session.can('incidents:operate')) {
+    <div class="actions">
+      @if (incident.state === 'OPEN') {
+        <button type="button" class="button" [disabled]="attending()" (click)="acknowledge()">Hacerme cargo</button>
+      }
+      @if (incident.state === 'RECOVERED') {
+        <button type="button" class="button" (click)="closing.ask()">Cerrar con su causa</button>
+      } @else if (incident.state !== 'CLOSED') {
+        <p class="quiet">Podrás cerrarlo cuando terminen sus alertas.</p>
+      }
+    </div>
+  }
+  <dl class="facts">
+    <div><dt>Empezó</dt><dd><app-time [at]="incident.startedAt" /></dd></div>
+    <div><dt>{{ incident.recoveredAt ? 'Duró' : 'Lleva' }}</dt><dd>{{ view.durationSeconds | duration }}</dd></div>
+    <div><dt>Responsable</dt><dd>{{ incident.assignee?.name ?? 'Nadie todavía' }}</dd></div>
+    @if (incident.relapses > 0) {
+      <div><dt>Recaídas</dt><dd>{{ incident.relapses }}</dd></div>
+    }
+    @if (incident.state === 'CLOSED') {
+      <div><dt>Causa</dt><dd class="text">{{ incident.cause ?? 'Nadie la registró' }}</dd></div>
+    }
+  </dl>
+
+  @if (view.possibleOrigins.length > 0) {
+    <section class="note warn" aria-labelledby="origins">
+      <h2 id="origins">Empieza por aquí: posible origen</h2>
+      <ul>
+        @for (origin of view.possibleOrigins; track origin.incidentId) {
+          <li><a [routerLink]="['/incidents', origin.incidentId]">{{ origin.component }}</a> <app-badge [of]="origin.state" /> desde <app-time [at]="origin.startedAt" /></li>
+        }
+      </ul>
+    </section>
+  }
+
+  <section aria-labelledby="where">
+    <h2 id="where">Dónde mirar</h2>
+    <ul>
+      @if ((view.links.openFailures || incident.component === consumer) && session.can('failures:read')) {
+        <li><a routerLink="/failures" [queryParams]="{ state: 'OPEN' }">Fallos pendientes de decisión</a>@if (view.context?.openFailures; as count) {: había {{ count }} al abrirse el incidente}.</li>
+      }
+      <li><a [href]="view.links.dashboard" target="_blank" rel="noopener">Panel de Grafana en el intervalo del problema</a> (otra pestaña)</li>
+      @if (view.context?.inCatalog && session.can('catalog:read')) {
+        <li><a [routerLink]="['/catalog', incident.component]">{{ incident.component }} en el catálogo</a></li>
+      }
+      @if (view.context?.runbook; as runbook) {
+        <li>Guía de actuación: <code>{{ runbook }}</code></li>
+      }
+    </ul>
+  </section>
+
+  <div class="columns">
+    @if (view.context; as context) {
+      <section aria-labelledby="context">
+        <h2 id="context">Al abrirse el incidente</h2>
+        <dl class="facts">
+          <div><dt>Equipo</dt><dd>{{ context.owner ?? '—' }}</dd></div>
+          <div><dt>Versión</dt><dd>{{ context.version ?? '—' }}</dd></div>
+        </dl>
+        @if (context.dependencies.length > 0) {
+          <h3>Lo que necesita</h3>
+          <ul class="plain-list">
+            @for (one of context.dependencies; track one.component) {
+              <li>{{ one.component }} ({{ one.criticality === 'HARD' ? 'imprescindible' : 'puede seguir sin él' }}) <app-badge [of]="one.health" /></li>
+            }
+          </ul>
+        }
+        @if (context.impact.length > 0) {
+          <h3>A quién afecta</h3>
+          <ul class="plain-list">
+            @for (one of context.impact; track one.component) {
+              <li>{{ one.component }} <app-badge [of]="one.effect" /></li>
+            }
+          </ul>
+        }
+      </section>
+    }
+    <section aria-labelledby="history">
+      <h2 id="history">Historial</h2>
+      <ol class="history">
+        @for (entry of view.history; track $index) {
+          <li>
+            <app-time [at]="entry.occurredAt" />
+            <span>{{ history[entry.type] ?? entry.type }}{{ entry.actorName ? ' · ' + entry.actorName : '' }}</span>
+            @if (entry.detail) {
+              <span class="small text">{{ entry.detail }}</span>
+            }
+          </li>
+        }
+      </ol>
+    </section>
+  </div>
+  <app-decision #closing title="Cerrar el incidente" field="Causa" action="Cerrar el incidente"
+    [description]="'Se cerrará 1 incidente, el de ' + incident.component + ', y no podrá reabrirse. Escribe la causa, no el síntoma.'"
+    [send]="close" [current]="current()" [applicable]="incident.state === 'RECOVERED'" (done)="closed()" (doubt)="doubt()" />
+}

@@ -3,6 +3,10 @@
   "enabled": true,
   "sslRequired": "external",
   "accessTokenLifespan": 300,
+  "revokeRefreshToken": true,
+  "refreshTokenMaxReuse": 0,
+  "ssoSessionIdleTimeout": 1800,
+  "ssoSessionMaxLifespan": 36000,
   "bruteForceProtected": true,
   "roles": {
     "realm": [
@@ -148,11 +152,35 @@
     },
     {
       "clientId": "eirp-cli",
-      "description": "Solo entorno local: tokens de usuario desde la terminal. Se elimina en la etapa 6",
+      "description": "Acceso desde la terminal: la persona lo aprueba en su navegador",
       "enabled": true,
       "publicClient": true,
       "standardFlowEnabled": false,
-      "directAccessGrantsEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "defaultClientScopes": [
+        "eirp-api"
+      ],
+      "optionalClientScopes": [],
+      "attributes": {
+        "oauth2.device.authorization.grant.enabled": "true"
+      }
+    },
+    {
+      "clientId": "web-console",
+      "description": "Consola de operaciones. Sus tokens no llegan al navegador",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "${CONSOLE_CLIENT_SECRET}",
+      "standardFlowEnabled": true,
+      "serviceAccountsEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": [
+        "${CONSOLE_URL}/auth/callback"
+      ],
+      "webOrigins": [],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
       "defaultClientScopes": [
         "eirp-api"
       ],

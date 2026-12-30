@@ -6,10 +6,12 @@ import com.eirp.operations.catalog.domain.Catalog;
 import com.eirp.operations.catalog.domain.Component;
 import com.eirp.operations.catalog.domain.Health;
 import com.eirp.operations.catalog.domain.Health.Status;
+import com.eirp.operations.change.Change;
 import com.eirp.testing.MutableClock;
 import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -23,8 +25,9 @@ class HealthMonitorTest {
     private final MutableClock clock = new MutableClock(START);
     private final Map<String, String> down = new ConcurrentHashMap<>();
     private final CountDownLatch never = new CountDownLatch(1);
+    private final List<Object> changes = new ArrayList<>();
     private final HealthMonitor monitor = new HealthMonitor(
-            new Catalog(List.of(component("orders"), component("oracle"))), new Probe(), clock);
+            new Catalog(List.of(component("orders"), component("oracle"))), new Probe(), clock, changes::add);
 
     @Test
     void remembersSinceWhenAComponentIsDown() {
@@ -39,6 +42,19 @@ class HealthMonitorTest {
         assertThat(monitor.healthOf("orders"))
                 .isEqualTo(new Health(Status.DOWN, START.plusSeconds(10), START.plusSeconds(20)));
         assertThat(monitor.healthOf("oracle")).isEqualTo(new Health(Status.UP, START, START.plusSeconds(20)));
+    }
+
+    @Test
+    void notifiesOnlyWhenTheHealthChanges() {
+        monitor.checkHealth();
+        changes.clear();
+        monitor.checkHealth();
+        assertThat(changes).isEmpty();
+
+        down.put("orders", "refused");
+        monitor.checkHealth();
+        monitor.checkHealth();
+        assertThat(changes).containsExactly(new Change(Change.Type.COMPONENT, "orders"));
     }
 
     @Test

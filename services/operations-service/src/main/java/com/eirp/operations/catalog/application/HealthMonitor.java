@@ -4,6 +4,7 @@ import com.eirp.operations.catalog.domain.Catalog;
 import com.eirp.operations.catalog.domain.Component;
 import com.eirp.operations.catalog.domain.Health;
 import com.eirp.operations.catalog.domain.Health.Status;
+import com.eirp.operations.change.Change;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -21,6 +22,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.function.Predicate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 
 /** Última salud y versión conocidas de cada componente. Cada uno se comprueba aparte: ninguno retrasa a los demás. */
@@ -36,15 +38,17 @@ public class HealthMonitor {
     private final Catalog catalog;
     private final ComponentProbe probe;
     private final Clock clock;
+    private final ApplicationEventPublisher events;
     private final ExecutorService threads = Executors.newVirtualThreadPerTaskExecutor();
     private final Map<String, Health> health = new ConcurrentHashMap<>();
     private final Map<String, String> versions = new ConcurrentHashMap<>();
     private volatile Instant firstCheck;
 
-    public HealthMonitor(Catalog catalog, ComponentProbe probe, Clock clock) {
+    public HealthMonitor(Catalog catalog, ComponentProbe probe, Clock clock, ApplicationEventPublisher events) {
         this.catalog = catalog;
         this.probe = probe;
         this.clock = clock;
+        this.events = events;
     }
 
     public Health healthOf(String component) {
@@ -87,6 +91,9 @@ public class HealthMonitor {
             log.info("{} is {}{}", component, status, error == null ? "" : ": " + error);
         }
         health.put(component, known.observed(status, now));
+        if (status != known.status()) {
+            events.publishEvent(new Change(Change.Type.COMPONENT, component));
+        }
     }
 
     private <T> void forEach(

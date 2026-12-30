@@ -100,6 +100,7 @@ class RoutingConfiguration {
                     .orElseThrow(() -> new IllegalArgumentException("No paths for " + name));
             all.add(route(name)
                     .route(paths, http())
+                    .before(rejections::identify)
                     .before(uri(destination.url()))
                     .filter(limitPerClient(name, limits))
                     .filter(completeBody(name))

@@ -1,0 +1,55 @@
+@switch (session.state()) {
+  @case ('closed') {
+    <main class="alone">
+      <h1 tabindex="-1">Sesión cerrada</h1>
+      @if (!identityClosed()) {
+        <p class="note warn">El servidor de identidad no respondió: tu sesión puede seguir abierta allí. Cierra el navegador.</p>
+      }
+      <p><a class="button" href="/auth/login">Volver a entrar</a></p>
+    </main>
+  }
+  @case ('unavailable') {
+    <main class="alone">
+      <h1 tabindex="-1">No se pudo abrir la consola</h1>
+      <p>El servidor de identidad o la consola no responden. Las órdenes se siguen procesando.</p>
+      <p><a class="button" href="/">Intentarlo de nuevo</a></p>
+    </main>
+  }
+  @default {
+    @if (session.name()) {
+      <a class="skip" href="#content" (click)="$event.preventDefault(); content.focus()">Saltar al contenido</a>
+      <header class="bar">
+        <a class="brand" routerLink="/">EIRP</a>
+        <nav aria-label="Secciones">
+          <ul>
+            @if (summary()) {
+              <li><a routerLink="/" routerLinkActive="current" [routerLinkActiveOptions]="{ exact: true }" ariaCurrentWhenActive="page">Resumen</a></li>
+            }
+            @for (section of sections(); track section.path) {
+              <li>
+                <a [routerLink]="section.path" routerLinkActive="current" ariaCurrentWhenActive="page">
+                  {{ section.text }}
+                  @if (section.path === '/incidents' && openIncidents() > 0) {
+                    <span class="count">{{ openIncidents() }}<span class="hidden"> abiertos</span></span>
+                  }
+                </a>
+              </li>
+            }
+          </ul>
+        </nav>
+        <p class="live" role="status" [class.off]="!live.working()">
+          <span aria-hidden="true">{{ live.working() ? '●' : '○' }}</span>
+          {{ live.working() ? 'En directo' : 'Sin avisos: se actualiza cada 10 s' }}
+        </p>
+        <p class="user">{{ session.name() }} <button type="button" class="plain" (click)="logout()">Cerrar sesión</button></p>
+      </header>
+      @if (session.state() === 'expired') {
+        <p class="note bad banner" role="alert">
+          Tu sesión terminó. Copia lo que estés escribiendo y <button type="button" class="plain" (click)="session.login()">vuelve a entrar</button>.
+        </p>
+      }
+      <main id="content" tabindex="-1" #content><router-outlet /></main>
+      <p class="hidden" aria-live="polite">{{ announcement() }}</p>
+    }
+  }
+}

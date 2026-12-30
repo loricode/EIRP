@@ -12,7 +12,7 @@ El sistema tiene dos partes:
 ```mermaid
 flowchart LR
   C[Cliente] --> G[API Gateway]
-  U[Operador] --> W[Consola Angular]
+  U[Operador] --> W[web-console]
   W --> G
 
   subgraph Flujo observado
@@ -24,7 +24,6 @@ flowchart LR
   subgraph Plataforma
     S[operations-service]
     A[anomaly-service]
-    N[notification-service]
     T[(Métricas, trazas y logs)]
   end
 
@@ -38,7 +37,8 @@ flowchart LR
   O -. OpenTelemetry .-> T
   P -. OpenTelemetry .-> T
   T --> A --> S
-  S --> N --> W
+  S -. avisos .-> Q
+  Q -. avisos .-> W
   O --> DB[(Oracle)]
   P --> DB
   S --> DB
@@ -56,8 +56,7 @@ flowchart LR
 | Observabilidad | OpenTelemetry, Grafana | Métricas, trazas y logs | 3 |
 | `api-gateway` | Spring Cloud Gateway | Entrada única, seguridad y límites de tráfico | 4 |
 | `config-server` | Spring Cloud Config | Configuración centralizada | 4 |
-| `web-console` | Angular | Consola del operador | 6 |
-| `notification-service` | Node.js | Avisos en tiempo real a la consola | 6 |
+| `web-console` | Angular y Node.js | Consola del operador, sus sesiones y los avisos en directo | 6 |
 | `anomaly-service` | Python | Detección estadística de anomalías | 7 |
 
 ## Dónde vive cada dato
@@ -67,10 +66,13 @@ flowchart LR
 | Órdenes, inventario, fallos, incidentes y auditoría | Oracle | Requieren transacciones y consultas relacionales |
 | Eventos ya procesados | Oracle | Deben confirmarse junto con su efecto sobre el inventario |
 | Estado e historial de eventos | DynamoDB | Acceso por clave y muchas escrituras; puede reconstruirse |
+| Sesiones de la consola | Memoria de `web-console` | Si se pierden, basta con volver a entrar |
 
 ## Seguridad
 
-El gateway es la única entrada y rechaza pronto los tokens inválidos, pero no sustituye a nadie: cada servicio valida el token por sí mismo y aplica sus permisos. Las personas y los sistemas tienen identidades distintas, y `operations-service` usa la suya para consultar al procesador.
+El gateway es la única entrada a las API y rechaza pronto los tokens inválidos, pero no sustituye a nadie: cada servicio valida el token por sí mismo y aplica sus permisos. Las personas y los sistemas tienen identidades distintas, y `operations-service` usa la suya para consultar al procesador.
+
+La consola guarda los tokens en su servidor y el navegador solo recibe una cookie que el código de la página no puede leer. Ningún programa de EIRP recibe la contraseña de una persona: siempre se escribe en la página de Keycloak, también al pedir un token desde la terminal.
 
 En Oracle, cada servicio tiene su propio usuario. El de `operations-service` no es dueño de sus tablas: puede añadir registros de auditoría, pero no modificarlos ni borrarlos.
 
@@ -80,7 +82,8 @@ En Oracle, cada servicio tiene su propio usuario. El de `operations-service` no 
 2. **Sin Eureka.** Docker Compose y Kubernetes ya resuelven los servicios por nombre. El módulo de registro se mantiene como catálogo: servicios, versiones, dependencias y salud.
 3. **Sin LocalStack.** Desde marzo de 2026 exige cuenta y token. DynamoDB Local cubre lo necesario.
 4. **Artifactory no se ejecuta de forma permanente.** Se practica en la etapa 9, sin el resto del entorno en marcha.
-5. **Swift es opcional.** Compilar una aplicación iOS requiere macOS con Xcode, y el equipo de desarrollo usa Windows.
+5. **Sin `notification-service` aparte.** Los avisos necesitan la misma sesión que la consola, así que el mismo servidor de Node.js entrega ambos.
+6. **Swift es opcional.** Compilar una aplicación iOS requiere macOS con Xcode, y el equipo de desarrollo usa Windows.
 
 ## Observabilidad
 
@@ -105,6 +108,14 @@ Una alerta termina cuando deja de repetirse, siempre que siga llegando una seña
 El catálogo es el archivo `catalog/components.yaml`: responsable, guía de actuación y dependencias de cada componente. Con él se calcula a quién afecta una caída.
 
 Dentro de `operations-service`, los incidentes usan el catálogo y los fallos, y nunca al revés. Una prueba lo comprueba.
+
+## Consola y avisos
+
+`web-console` entrega la aplicación Angular, inicia la sesión en Keycloak y reenvía al gateway una lista cerrada de operaciones con el token de cada persona.
+
+Cuando cambia un incidente, un fallo o la salud de un componente, `operations-service` publica un aviso por RabbitMQ después de confirmar el cambio. La consola lo entrega por WebSocket a quien puede consultarlo. El aviso dice qué ha cambiado, no sus datos: cada pantalla los pide a la API.
+
+Los avisos pueden perderse sin consecuencias. Las pantallas consultan de todos modos cada 60 segundos, o cada 10 si los avisos no funcionan.
 
 ## Límite de memoria
 

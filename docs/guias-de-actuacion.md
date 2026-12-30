@@ -2,10 +2,10 @@
 
 Qué hacer cuando un incidente señala a cada componente. El catálogo enlaza cada guía, y los nombres de las secciones deben coincidir con los suyos.
 
-Antes de nada, en cualquier incidente:
+Antes de nada, en cualquier incidente, desde la consola (http://localhost:4200):
 
-1. **Hazte cargo** (`POST /api/v1/incidents/{id}/acknowledge`): los demás sabrán que alguien lo atiende.
-2. **Mira `possibleOrigins` en el detalle.** Si otro componente del que depende tiene un incidente, empieza por ese.
+1. **Hazte cargo**: los demás sabrán que alguien lo atiende.
+2. **Mira si señala un posible origen.** Si otro componente del que depende tiene un incidente, empieza por ese.
 3. **Abre el enlace al panel**, que muestra el intervalo del problema.
 4. Cuando se recupere, **ciérralo con la causa**, no con el síntoma: «disco lleno por los logs», no «Oracle no respondía».
 
@@ -17,6 +17,14 @@ Sin él no entra ninguna petición. Los eventos ya aceptados se siguen procesand
 
 - `docker compose logs --tail 50 api-gateway` y `docker compose restart api-gateway`.
 - Si la alerta es `HighErrorRate`, casi siempre falla el servicio de destino: mira los disyuntores del panel.
+
+## web-console
+
+Los operadores no ven los incidentes ni pueden atenderlos desde el navegador. Nada más se detiene: las API siguen disponibles a través del gateway.
+
+- `docker compose logs --tail 50 web-console` y `docker compose restart web-console`. Al volver hay que iniciar sesión, normalmente sin escribir la contraseña.
+- Mientras tanto, usa la terminal: la [demostración](demostracion.md#desde-la-terminal) explica cómo obtener un token.
+- Si funciona pero indica «Sin avisos», no es suyo el problema: comprueba RabbitMQ.
 
 ## config-server
 
@@ -36,7 +44,7 @@ No se registran órdenes. Los clientes pueden repetirlas sin riesgo con la misma
 
 Las órdenes se aceptan, pero el inventario no se reserva. Los eventos esperan en su cola.
 
-- `FailuresPending`: hay eventos que agotaron sus reintentos. Consulta `GET /api/v1/failures?state=OPEN`, corrige la causa y reprocésalos o descártalos. El incidente se recupera cuando no queda ninguno.
+- `FailuresPending`: hay eventos que agotaron sus reintentos. Míralos en **Fallos**, corrige la causa y reprocésalos o descártalos. El incidente se recupera cuando no queda ninguno.
 - `QueueBacklog`: llegan más eventos de los que procesa, o está parado. Compara en el panel los mensajes en cola con los que están en proceso.
 
 ## operations-service
@@ -69,7 +77,7 @@ El inventario se reserva igualmente. No se puede consultar el estado de los even
 
 ## keycloak
 
-Los tokens vigentes siguen valiendo, pero nadie obtiene uno nuevo. Duran 5 minutos.
+Los tokens vigentes siguen valiendo, pero nadie obtiene uno nuevo. Duran 5 minutos: después, la consola muestra un error temporal y conserva las sesiones.
 
 - `docker compose logs --tail 50 keycloak` y `docker compose restart keycloak`.
 
