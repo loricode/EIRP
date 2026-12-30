@@ -1,13 +1,16 @@
 package com.eirp.operations.adapter.web;
 
-final class Requests {
+import com.eirp.operations.application.Operator;
+import org.springframework.security.oauth2.jwt.Jwt;
+
+public final class Requests {
 
     private static final int MAX_PAGE_SIZE = 100;
-    private static final int MAX_REASON_LENGTH = 500;
+    private static final int MAX_TEXT_LENGTH = 500;
 
     private Requests() {}
 
-    static int pageSize(int limit) {
+    public static int pageSize(int limit) {
         if (limit < 1 || limit > MAX_PAGE_SIZE) {
             throw new InvalidRequestException("limit must be between 1 and " + MAX_PAGE_SIZE);
         }
@@ -15,10 +18,19 @@ final class Requests {
     }
 
     static String reason(String reason) {
-        if (reason == null || reason.isBlank() || reason.length() > MAX_REASON_LENGTH) {
-            throw new InvalidRequestException("reason must have between 1 and " + MAX_REASON_LENGTH + " characters");
+        return text("reason", reason);
+    }
+
+    public static String text(String field, String value) {
+        if (value == null || value.isBlank() || value.length() > MAX_TEXT_LENGTH) {
+            throw new InvalidRequestException(field + " must have between 1 and " + MAX_TEXT_LENGTH + " characters");
         }
-        return reason;
+        return value;
+    }
+
+    public static Operator operator(Jwt token) {
+        String name = token.getClaimAsString("preferred_username");
+        return new Operator(token.getSubject(), name == null ? token.getSubject() : name);
     }
 
     static class InvalidRequestException extends RuntimeException {

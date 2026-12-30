@@ -33,6 +33,9 @@ public interface FailureStore {
 
     void markChecked(UUID failureId, Instant now);
 
+    /** Fallos pendientes de una decisión. */
+    long countOpen();
+
     Page<Failure> list(FailureState state, Long before, int limit);
 
     Optional<FailureDetail> findDetail(UUID failureId);

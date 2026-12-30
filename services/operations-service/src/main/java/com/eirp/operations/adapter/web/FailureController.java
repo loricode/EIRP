@@ -6,7 +6,6 @@ import com.eirp.operations.application.FailureStore;
 import com.eirp.operations.application.FailureStore.FailureDetail;
 import com.eirp.operations.application.FailureStore.Page;
 import com.eirp.operations.application.FailureStore.ReplayEntry;
-import com.eirp.operations.application.Operator;
 import com.eirp.operations.domain.Failure;
 import com.eirp.operations.domain.FailureState;
 import java.nio.charset.StandardCharsets;
@@ -65,19 +64,14 @@ class FailureController {
                     "failureIds must contain between 1 and " + MAX_REPLAYS + " identifiers");
         }
         return new ReplayResponse(
-                decisions.requestReplays(ids, operator(token), Requests.reason(request.reason())));
+                decisions.requestReplays(ids, Requests.operator(token), Requests.reason(request.reason())));
     }
 
     @PostMapping("/{failureId}/discard")
     ResponseEntity<Failure> discard(
             @PathVariable UUID failureId, @RequestBody DiscardRequest request, @AuthenticationPrincipal Jwt token) {
         return ResponseEntity.of(
-                decisions.discard(failureId, operator(token), Requests.reason(request.reason())));
-    }
-
-    private static Operator operator(Jwt token) {
-        String name = token.getClaimAsString("preferred_username");
-        return new Operator(token.getSubject(), name == null ? token.getSubject() : name);
+                decisions.discard(failureId, Requests.operator(token), Requests.reason(request.reason())));
     }
 
     record ReplayRequest(List<UUID> failureIds, String reason) {}

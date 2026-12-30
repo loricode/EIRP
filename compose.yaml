@@ -105,7 +105,7 @@ services:
     mem_limit: 1g
     environment:
       # Súbela al cambiar infra/keycloak: si no, Compose conserva el contenedor y no se importa el cambio.
-      EIRP_REALM_VERSION: "4"
+      EIRP_REALM_VERSION: "5"
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?Falta en .env}
       KC_HOSTNAME: http://localhost:${KEYCLOAK_PORT:-8180}
@@ -132,6 +132,8 @@ services:
     mem_limit: 1280m
     environment:
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Falta en .env}
+      # Con ella entrega las alertas a operations-service.
+      ALERTS_PASSWORD: ${ALERTS_PASSWORD:?Falta en .env}
       GF_AUTH_ANONYMOUS_ENABLED: "false"
       GF_PLUGINS_PREINSTALL_DISABLED: "true"
       # Se conserva un día de telemetría.
@@ -144,6 +146,7 @@ services:
       - ./infra/observability/collector.yaml:/etc/eirp/collector.yaml:ro
       - ./infra/observability/dashboard.json:/etc/eirp/dashboards/eirp.json:ro
       - ./infra/observability/dashboards.yaml:/otel-lgtm/grafana/conf/provisioning/dashboards/eirp.yaml:ro
+      - ./infra/observability/alerts.yaml:/otel-lgtm/grafana/conf/provisioning/alerting/eirp.yaml:ro
     healthcheck:
       test: ["CMD", "test", "-f", "/tmp/ready"]
       interval: 5s
@@ -205,6 +208,14 @@ services:
       OPERATIONS_DB_PASSWORD: ${OPERATIONS_DB_PASSWORD}
       OPERATIONS_OWNER_DB_PASSWORD: ${OPERATIONS_OWNER_DB_PASSWORD}
       OPERATIONS_CLIENT_SECRET: ${OPERATIONS_CLIENT_SECRET}
+      ALERTS_PASSWORD: ${ALERTS_PASSWORD:?Falta en .env}
+      GRAFANA_PUBLIC_URL: http://localhost:${GRAFANA_PORT:-3000}
+      # Direcciones para comprobar la salud de cada componente.
+      API_GATEWAY_URL: http://api-gateway:8080
+      ORDER_SERVICE_URL: http://order-service:8081
+      DYNAMODB_URL: http://dynamodb:8000
+      KEYCLOAK_URL: http://keycloak:8080
+      GRAFANA_URL: http://observability:3000
       TOKEN_URI: http://keycloak:8080/realms/eirp/protocol/openid-connect/token
       EVENT_PROCESSOR_URL: http://event-processor:8082
       RABBITMQ_HOST: rabbitmq

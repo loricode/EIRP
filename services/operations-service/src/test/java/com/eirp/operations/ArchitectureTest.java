@@ -16,18 +16,30 @@ class ArchitectureTest {
 
     @Test
     void domainDependsOnlyOnJava() {
-        noClasses().that().resideInAPackage(ROOT + ".domain..")
-                .should().dependOnClassesThat().resideOutsideOfPackages(ROOT + ".domain..", "java..")
+        noClasses().that().resideInAPackage(ROOT + "..domain..")
+                .should().dependOnClassesThat().resideOutsideOfPackages(ROOT + "..domain..", "java..")
                 .check(CLASSES);
     }
 
     @Test
     void applicationDoesNotKnowItsAdapters() {
-        noClasses().that().resideInAPackage(ROOT + ".application..")
+        noClasses().that().resideInAPackage(ROOT + "..application..")
                 .should().dependOnClassesThat().resideInAnyPackage(
-                        ROOT + ".adapter..", "org.springframework.jdbc..", "org.springframework.amqp..",
+                        ROOT + "..adapter..", "org.springframework.jdbc..", "org.springframework.amqp..",
                         "org.springframework.web..", "java.sql..", "software.amazon..", "com.rabbitmq..",
                         "io.micrometer..", "io.opentelemetry..")
+                .check(CLASSES);
+    }
+
+    /** Los incidentes usan el catálogo y los fallos. Al revés no: cada uno debe poder separarse. */
+    @Test
+    void modulesDependInOneDirection() {
+        noClasses().that().resideInAPackage(ROOT + ".catalog..")
+                .should().dependOnClassesThat().resideInAnyPackage(
+                        ROOT + ".incident..", ROOT + ".application..", ROOT + ".domain..")
+                .check(CLASSES);
+        noClasses().that().resideInAnyPackage(ROOT + ".application..", ROOT + ".domain..")
+                .should().dependOnClassesThat().resideInAnyPackage(ROOT + ".incident..", ROOT + ".catalog..")
                 .check(CLASSES);
     }
 }

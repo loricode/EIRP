@@ -2,7 +2,7 @@
 
 Plataforma para observar, diagnosticar y recuperar flujos entre servicios distribuidos. Incluye un flujo de negocio simulado, la reserva de inventario para órdenes, sobre el que se provocan fallos reales.
 
-Es un proyecto de aprendizaje y portafolio en construcción. Están terminadas las etapas 1, el flujo de eventos; 2, la recuperación de fallos; 3, la observabilidad; y 4, la entrada única y la resiliencia. El resto está en la [hoja de ruta](docs/hoja-de-ruta.md).
+Es un proyecto de aprendizaje y portafolio en construcción. Están terminadas las etapas 1, el flujo de eventos; 2, la recuperación de fallos; 3, la observabilidad; 4, la entrada única y la resiliencia; y 5, los incidentes y el catálogo. El resto está en la [hoja de ruta](docs/hoja-de-ruta.md).
 
 ## Qué garantiza hoy
 
@@ -13,6 +13,7 @@ Es un proyecto de aprendizaje y portafolio en construcción. Están terminadas l
 - Cada orden se sigue en una sola traza, desde la petición hasta la reserva, y cada reproceso enlaza con el fallo original.
 - Si cae la observabilidad, las órdenes se siguen procesando.
 - Un servicio lento o caído no retrasa a los demás: el gateway corta la espera, deja de llamarlo mientras falle y vuelve solo.
+- Un problema abre un incidente sin que nadie esté mirando, con su contexto y a qué más afecta. También si lo que falla son las alertas.
 - Un cliente que envía demasiadas peticiones no afecta al resto.
 - Todas las API exigen un token, y cada función tiene solo los permisos que necesita.
 
@@ -34,7 +35,7 @@ Copia `.env.example` a `.env`, cambia las contraseñas y ejecuta:
 docker compose up -d --build --wait
 ```
 
-Si vienes de la etapa 2 o la 3, añade antes a `.env` las variables que falten de `.env.example`; tus datos se conservan. Si vienes de la etapa 1, añade todas las variables nuevas de `.env.example` y ejecuta `docker compose down -v`, que borra los datos locales: RabbitMQ y Oracle necesitan crearse de nuevo.
+Si vienes de las etapas 2, 3 o 4, añade antes a `.env` las variables que falten de `.env.example`; tus datos se conservan. Si vienes de la etapa 1, añade todas las variables nuevas de `.env.example` y ejecuta `docker compose down -v`, que borra los datos locales: RabbitMQ y Oracle necesitan crearse de nuevo.
 
 Registra una orden como `demo-store` y consulta su evento como `operator`:
 
@@ -61,6 +62,8 @@ Los tokens duran 5 minutos. Los usuarios de ejemplo son `operator`, `viewer`, `a
 | Órdenes | http://localhost:8080/api/v1/orders |
 | Eventos | http://localhost:8080/api/v1/events/{eventId} |
 | Fallos y reprocesos | http://localhost:8080/api/v1/failures |
+| Incidentes | http://localhost:8080/api/v1/incidents |
+| Catálogo e impacto | http://localhost:8080/api/v1/catalog/components |
 | Auditoría | http://localhost:8080/api/v1/audit |
 | Keycloak | http://localhost:8180 |
 | Consola de RabbitMQ | http://localhost:15672 |
@@ -82,25 +85,25 @@ Los puertos solo escuchan en `127.0.0.1`. Keycloak funciona en modo desarrollo, 
 python tests/failure/run.py           # detiene componentes y comprueba el resultado
 ```
 
-Detén el entorno antes de lanzar las pruebas: cada grupo levanta su propio Oracle.
+Detén el entorno antes de lanzar las pruebas, con `docker compose stop`: cada grupo levanta su propio Oracle y juntos no caben en la memoria de Docker.
 
 ## Memoria
 
-Medido el 29-12-2026. La suma de las filas difiere del total por el redondeo:
+Medido el 30-12-2026. La suma de las filas difiere del total por el redondeo:
 
 | Contenedor | Memoria |
 | --- | --- |
-| Oracle | 2,0 GB |
-| Observabilidad | 1,0 GB |
+| Oracle | 2,2 GB |
+| Observabilidad | 0,9 GB |
 | Keycloak | 0,6 GB |
-| api-gateway | 0,3 GB |
+| api-gateway | 0,2 GB |
 | order-service | 0,3 GB |
 | event-processor | 0,3 GB |
 | operations-service | 0,3 GB |
 | config-server | 0,2 GB |
-| DynamoDB Local | 0,2 GB |
+| DynamoDB Local | 0,1 GB |
 | RabbitMQ | 0,1 GB |
-| **Total** | **5,1 GB** |
+| **Total** | **5,2 GB** |
 
 ## Documentación
 
@@ -110,5 +113,7 @@ Medido el 29-12-2026. La suma de las filas difiere del total por el redondeo:
 - [Guía de la etapa 2](docs/etapas/02-recuperacion.md)
 - [Guía de la etapa 3](docs/etapas/03-observabilidad.md)
 - [Guía de la etapa 4](docs/etapas/04-entrada-y-resiliencia.md)
+- [Guía de la etapa 5](docs/etapas/05-incidentes-y-catalogo.md)
+- [Guías de actuación](docs/guias-de-actuacion.md)
 - [Demostración](docs/demostracion.md)
 - [Especificación de la etapa 1](openspec/changes/archive/2026-12-29-order-event-backbone/)

@@ -107,7 +107,7 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,prometheus,metrics
+        include: health,info,prometheus,metrics
   health:
     config:
       # Que falte config-server no es un fallo del servicio.

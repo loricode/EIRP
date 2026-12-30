@@ -15,6 +15,11 @@ spring:
       password: ${CONFIG_SERVER_PASSWORD:}
       request-connect-timeout: 1000
       request-read-timeout: 3000
+  task:
+    scheduling:
+      pool:
+        # Una tarea periódica que espera a Oracle no debe retrasar a las demás.
+        size: 5
   # Plazos: cada espera debe terminar antes que la de quien la llama. El gateway espera 8 s.
   jdbc:
     template:
@@ -127,7 +132,7 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,prometheus,metrics
+        include: health,info,prometheus,metrics
   health:
     config:
       # Que falte config-server no es un fallo del servicio.
@@ -149,3 +154,28 @@ eirp:
     publish-interval: 500ms
     check-interval: 1s
     batch-size: 50
+  catalog:
+    health-interval: 10s
+    version-interval: 1m
+    addresses:
+      api-gateway: ${API_GATEWAY_URL:http://localhost:8080}
+      config-server: ${CONFIG_URL:http://localhost:8888}
+      order-service: ${ORDER_SERVICE_URL:http://localhost:8081}
+      event-processor: ${eirp.event-processor.url}
+      operations-service: http://localhost:${server.port}
+      dynamodb: ${DYNAMODB_URL:http://localhost:8000}
+      keycloak: ${KEYCLOAK_URL:http://localhost:8180}
+      observability: ${GRAFANA_URL:http://localhost:3000}
+    # Los servicios de la plataforma responden en /actuator/health/liveness.
+    health-paths:
+      dynamodb: /
+      keycloak: /realms/eirp
+      observability: /api/health
+  incidents:
+    alerts-password: ${ALERTS_PASSWORD:}
+    # La dirección que abre el operador en su navegador.
+    dashboard-url: ${GRAFANA_PUBLIC_URL:http://localhost:3000}/d/eirp
+    check-interval: 15s
+    # Grafana repite cada alerta activa en poco más de un minuto. Tras este silencio se da por terminada.
+    silence: 3m
+    close-unattended-after: 30m

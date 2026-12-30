@@ -79,6 +79,26 @@ Repite la búsqueda por `$bad.correlation`: ahora hay dos trazas, y la del repro
 
 El fallo queda en `RESOLVED` con resultado `PROCESSED`, y la auditoría dice quién lo decidió y por qué.
 
+## 5. El incidente
+
+Nadie tuvo que darse cuenta: la caída de Oracle y el evento fallido abrieron cada uno su incidente.
+
+```powershell
+$incidents = (Invoke-RestMethod http://localhost:8080/api/v1/incidents -Headers (Get-Token operator)).items
+$incidents | Select-Object component, state, severity, startedAt, relapses
+$one = $incidents | Where-Object component -eq 'oracle' | Select-Object -First 1
+Invoke-RestMethod "http://localhost:8080/api/v1/incidents/$($one.id)" -Headers (Get-Token operator) | ConvertTo-Json -Depth 6
+```
+
+Unos dos minutos después de la recuperación están en `RECOVERED`. Ciérralo con la causa:
+
+```powershell
+$cause = @{ cause = 'Oracle detenido a mano' } | ConvertTo-Json
+Invoke-RestMethod "http://localhost:8080/api/v1/incidents/$($one.id)/close" -Method Post -Body $cause -ContentType application/json -Headers (Get-Token operator) | Select-Object state, cause
+```
+
+**Qué contar:** los incidentes se guardan en Oracle, que era justo lo que estaba caído. La alerta esperó y se registró al volver, con la hora en que empezó el problema.
+
 ## Si hay poco tiempo
 
 Haz el paso 2 antes de la entrevista y empieza enseñando la traza fallida.

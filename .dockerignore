@@ -4,6 +4,7 @@
 !gradle.properties
 !gradle
 !contracts
+!catalog
 !services
 services/*/build
 services/*/bin

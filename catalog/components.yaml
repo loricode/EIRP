@@ -1,0 +1,98 @@
+# Componentes de la plataforma. Se valida al compilar y al arrancar operations-service.
+#
+# criticality:
+#   hard  sin la dependencia, el componente no puede hacer su trabajo
+#   soft  sigue funcionando con limitaciones, durante un tiempo o en parte
+components:
+  - name: api-gateway
+    kind: service
+    description: Entrada única a las API, límites de tráfico y disyuntores
+    owner: plataforma
+    runbook: docs/guias-de-actuacion.md#api-gateway
+    dependencies:
+      # Una API caída no impide usar las demás.
+      - { component: order-service, criticality: soft }
+      - { component: event-processor, criticality: soft }
+      - { component: operations-service, criticality: soft }
+      # Conserva las claves de firma: los tokens vigentes siguen valiendo.
+      - { component: keycloak, criticality: soft }
+      - { component: config-server, criticality: soft }
+      - { component: observability, criticality: soft }
+
+  - name: config-server
+    kind: service
+    description: Valores de operación de todos los servicios
+    owner: plataforma
+    runbook: docs/guias-de-actuacion.md#config-server
+
+  - name: order-service
+    kind: service
+    description: Registra las órdenes y publica sus eventos
+    owner: ordenes
+    runbook: docs/guias-de-actuacion.md#order-service
+    dependencies:
+      - { component: oracle, criticality: hard }
+      # Los eventos esperan en Oracle y se publican cuando vuelve.
+      - { component: rabbitmq, criticality: soft }
+      - { component: keycloak, criticality: soft }
+      - { component: config-server, criticality: soft }
+      - { component: observability, criticality: soft }
+
+  - name: event-processor
+    kind: service
+    description: Reserva el inventario de cada orden
+    owner: inventario
+    runbook: docs/guias-de-actuacion.md#event-processor
+    dependencies:
+      - { component: oracle, criticality: hard }
+      - { component: rabbitmq, criticality: hard }
+      # Reserva igualmente; el estado de los eventos se completa después.
+      - { component: dynamodb, criticality: soft }
+      - { component: keycloak, criticality: soft }
+      - { component: config-server, criticality: soft }
+      - { component: observability, criticality: soft }
+
+  - name: operations-service
+    kind: service
+    description: Fallos, reprocesos, incidentes, catálogo y auditoría
+    owner: operaciones
+    runbook: docs/guias-de-actuacion.md#operations-service
+    dependencies:
+      - { component: oracle, criticality: hard }
+      # Se consultan los fallos conocidos, pero no llegan nuevos ni se publican reprocesos.
+      - { component: rabbitmq, criticality: soft }
+      - { component: event-processor, criticality: soft }
+      - { component: keycloak, criticality: soft }
+      - { component: config-server, criticality: soft }
+      # Sin ella no llegan alertas.
+      - { component: observability, criticality: soft }
+
+  - name: oracle
+    kind: infrastructure
+    description: Órdenes, inventario, fallos, incidentes y auditoría
+    owner: plataforma
+    runbook: docs/guias-de-actuacion.md#oracle
+
+  - name: rabbitmq
+    kind: infrastructure
+    description: Eventos entre servicios, reintentos y DLQ
+    owner: plataforma
+    runbook: docs/guias-de-actuacion.md#rabbitmq
+
+  - name: dynamodb
+    kind: infrastructure
+    description: Estado e historial de cada evento
+    owner: plataforma
+    runbook: docs/guias-de-actuacion.md#dynamodb
+
+  - name: keycloak
+    kind: infrastructure
+    description: Usuarios, permisos y emisión de tokens
+    owner: plataforma
+    runbook: docs/guias-de-actuacion.md#keycloak
+
+  - name: observability
+    kind: infrastructure
+    description: Trazas, métricas, logs, panel y evaluación de alertas
+    owner: plataforma
+    runbook: docs/guias-de-actuacion.md#observability

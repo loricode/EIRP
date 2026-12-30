@@ -19,7 +19,7 @@ import org.springframework.http.server.observation.ServerRequestObservationConte
 @Configuration
 class TelemetryConfiguration {
 
-    /** Descarta el ruido: sondeos periódicos, comprobaciones de salud y consultas SQL que no son de una operación. */
+    /** Descarta el ruido: sondeos periódicos, comprobaciones de salud, avisos de alertas y consultas SQL que no son de una operación. */
     @Bean
     ObservationPredicate usefulObservations() {
         return (name, context) -> {
@@ -27,7 +27,8 @@ class TelemetryConfiguration {
                 return false;
             }
             if (context instanceof ServerRequestObservationContext request && request.getCarrier() != null) {
-                return !request.getCarrier().getRequestURI().startsWith("/actuator");
+                String path = request.getCarrier().getRequestURI();
+                return !path.startsWith("/actuator") && !path.startsWith("/internal");
             }
             return !(context instanceof DataSourceBaseContext) || belongsToAnOperation(context);
         };

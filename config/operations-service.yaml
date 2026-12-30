@@ -9,3 +9,6 @@ eirp:
     publish-interval: 500ms
     check-interval: 1s
     batch-size: 50
+  incidents:
+    silence: 3m
+    close-unattended-after: 30m

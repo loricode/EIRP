@@ -39,7 +39,7 @@ servicios ─ errores, disyuntores, outbox ─> métricas ┴─> Prometheus ─
         incidente <─ una transacción en Oracle <─ POST /internal/alerts <───┘
 ```
 
-En el peor caso, una caída tarda unos 55 s en ser un incidente: 10 de comprobación, 10 de métrica, 10 de evaluación, 20 de espera para descartar un reinicio y unos segundos de entrega.
+En el peor caso, una caída tarda unos 55 s en ser un incidente: 10 de comprobación, 10 de métrica, 10 de evaluación, 20 de espera para descartar un reinicio y unos segundos de entrega. En la prueba fueron 36 s.
 
 ## Decisions
 
@@ -63,9 +63,13 @@ Cada 10 s comprueba todos los componentes, cada uno en su hilo virtual y con 3 s
 
 Se usa `liveness` porque la salud completa incluye las dependencias: al caer Oracle, tres servicios aparecerían caídos y el origen quedaría oculto. Esa relación la aporta el catálogo.
 
+Al arrancar todo a la vez, unos componentes tardan más que otros. Hasta que uno responde por primera vez, y durante 45 s, su salud es desconocida y no genera alertas.
+
 El resultado se publica como `eirp_component_up`. Así hay una sola vía de alertas y queda el historial de cada caída.
 
-- **Alertar cuando falten métricas de un servicio**: no cubre la infraestructura y confunde un problema de telemetría con una caída.
+`operations-service` no puede informar de su propia caída: se detecta porque deja de publicar esa métrica, con una regla aparte.
+
+- **Alertar cuando falten métricas de cada servicio**: no cubre la infraestructura y confunde un problema de telemetría con una caída.
 
 ### 3. Un archivo como catálogo
 
@@ -148,6 +152,7 @@ Un cambio de estado, su historial y su auditoría son una transacción en Oracle
 ## Risks / Trade-offs
 
 - [`operations-service` y observabilidad caen a la vez, o el receptor falta más que el problema y su minuto adicional] → No queda incidente. Las métricas guardadas en Prometheus sí permiten verlo, si no cayó también. Eliminarlo exige un vigilante externo, fuera del alcance local.
+- [La señal de vigilancia se recuerda en memoria] → Basta con una instancia. Con varias, cada señal llega solo a una y habría que compartirla; se decidirá en la etapa 9.
 - [Un umbral mal elegido genera ruido] → Seis reglas, con tiempo mínimo y volumen mínimo. Una prueba comprueba que en reposo no hay alertas.
 - [El catálogo declara dependencias que ya no existen] → Una prueba valida su coherencia, no su veracidad. Se revisa en cada etapa.
 - [`operations-service` acumula módulos] → Paquetes separados para fallos, incidentes y catálogo, con una prueba de arquitectura que impide dependencias cruzadas no previstas.

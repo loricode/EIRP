@@ -15,10 +15,15 @@ subprojects {
     apply(plugin = "org.springframework.boot")
 
     group = "com.eirp"
-    version = "0.1.0"
+    version = "0.5.0"
 
     extensions.configure<JavaPluginExtension> {
         toolchain { languageVersion = JavaLanguageVersion.of(21) }
+    }
+
+    // La versión que muestra /actuator/info. Sin la hora, para que compilar dos veces lo mismo dé el mismo resultado.
+    extensions.configure<org.springframework.boot.gradle.dsl.SpringBootExtension> {
+        buildInfo { excludes.add("time") }
     }
 
     // config-server debe poder arrancar sin nada más: no valida tokens ni envía telemetría.

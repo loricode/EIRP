@@ -14,6 +14,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -187,8 +188,7 @@ class JdbcFailureStore implements FailureStore {
                 jdbc,
                 "SELECT " + COLUMNS + ", sequence_no FROM failed_event",
                 "sequence_no",
-                "state",
-                state == null ? null : state.name(),
+                Collections.singletonMap("state", state == null ? null : state.name()),
                 before,
                 limit,
                 JdbcFailureStore::toFailure);
@@ -220,7 +220,8 @@ class JdbcFailureStore implements FailureStore {
                 .optional();
     }
 
-    long countOpen() {
+    @Override
+    public long countOpen() {
         return jdbc.sql("SELECT COUNT(*) FROM failed_event WHERE state = 'OPEN'").query(Long.class).single();
     }
 
