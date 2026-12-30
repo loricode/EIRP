@@ -1,0 +1,8 @@
+# Valores comunes. Cada servicio incluye los mismos por defecto y los lee de aquí al arrancar.
+# Aquí nunca van contraseñas: siguen en .env.
+spring:
+  jdbc:
+    template:
+      query-timeout: 3s
+  transaction:
+    default-timeout: 4s

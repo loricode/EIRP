@@ -91,11 +91,11 @@ class JdbcReservationLedger implements ReservationLedger {
         return outcome;
     }
 
-    /** Bloquea las filas de una en una y siempre en el mismo orden. */
+    /** Bloquea las filas de una en una y siempre en el mismo orden. Oracle mismo limita la espera a 3 s. */
     private Map<String, Integer> lockStock(Map<String, Integer> requested) {
         Map<String, Integer> available = new HashMap<>();
         for (String sku : requested.keySet()) {
-            jdbc.sql("SELECT available FROM inventory WHERE sku = :sku FOR UPDATE")
+            jdbc.sql("SELECT available FROM inventory WHERE sku = :sku FOR UPDATE WAIT 3")
                     .param("sku", sku)
                     .query(Integer.class)
                     .optional()

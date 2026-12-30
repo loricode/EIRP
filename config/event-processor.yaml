@@ -1,0 +1,10 @@
+spring:
+  datasource:
+    hikari:
+      maximum-pool-size: 10
+      connection-timeout: 2000
+  rabbitmq:
+    listener:
+      simple:
+        concurrency: 4
+        prefetch: 10

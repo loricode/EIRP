@@ -30,6 +30,8 @@ flowchart LR
 
   G --> O
   G --> S
+  G --> P
+  K[config-server] -. valores al arrancar .-> G
   O --> Q --> P
   Q -- DLQ --> S
   S -- reproceso autorizado --> Q
@@ -68,7 +70,7 @@ flowchart LR
 
 ## Seguridad
 
-Cada servicio valida los tokens por sí mismo y aplica sus permisos; el gateway de la etapa 4 no los sustituirá. Las personas y los sistemas tienen identidades distintas, y `operations-service` usa la suya para consultar al procesador.
+El gateway es la única entrada y rechaza pronto los tokens inválidos, pero no sustituye a nadie: cada servicio valida el token por sí mismo y aplica sus permisos. Las personas y los sistemas tienen identidades distintas, y `operations-service` usa la suya para consultar al procesador.
 
 En Oracle, cada servicio tiene su propio usuario. El de `operations-service` no es dueño de sus tablas: puede añadir registros de auditoría, pero no modificarlos ni borrarlos.
 
@@ -86,10 +88,18 @@ Los servicios envían trazas, métricas y logs por OTLP al contenedor `observabi
 
 El contexto de cada traza se guarda en Oracle junto al evento o al reproceso, y viaja por RabbitMQ en la cabecera `traceparent`.
 
+## Protección ante fallos
+
+El gateway limita las peticiones de cada cliente y, para cada servicio de destino, las llamadas simultáneas y el tiempo de espera. Un disyuntor por destino deja de llamar al que falla. Ningún otro componente reintenta por el cliente: solo él conoce su clave de idempotencia.
+
+Los plazos están encadenados: dentro de los servicios, cada espera termina antes de que el gateway abandone, a los 8 segundos.
+
+`config-server` entrega los valores de `config/`. Es opcional: si no responde, cada servicio arranca con los que incluye su versión, y el panel lo indica.
+
 ## Límite de memoria
 
-Docker dispone de unos 7,6 GB y el entorno completo ocupa unos 4,8 GB; el desglose está en el [README](../README.md#memoria). El entorno se divide en perfiles de Compose cuando una etapa no necesite todos los componentes. Los contenedores de otros proyectos deben estar detenidos.
+Docker dispone de unos 7,6 GB y el entorno completo ocupa unos 5,1 GB; el desglose está en el [README](../README.md#memoria). El entorno se divide en perfiles de Compose cuando una etapa no necesite todos los componentes. Los contenedores de otros proyectos deben estar detenidos.
 
 ## Decisiones detalladas
 
-Las decisiones de cada etapa, con sus alternativas, están en el `design.md` de su cambio dentro de `openspec/changes/`. Las terminadas son [observability](../openspec/changes/archive/2026-12-29-observability//design.md), [recovery-and-replay](../openspec/changes/archive/2026-12-29-recovery-and-replay/design.md) y [order-event-backbone](../openspec/changes/archive/2026-12-29-order-event-backbone/design.md).
+Las decisiones de cada etapa, con sus alternativas, están en el `design.md` de su cambio dentro de `openspec/changes/`. La etapa 4 está en [edge-and-resilience](../openspec/changes/edge-and-resilience/design.md). Las archivadas son [observability](../openspec/changes/archive/2026-12-29-observability/design.md), [recovery-and-replay](../openspec/changes/archive/2026-12-29-recovery-and-replay/design.md) y [order-event-backbone](../openspec/changes/archive/2026-12-29-order-event-backbone/design.md).

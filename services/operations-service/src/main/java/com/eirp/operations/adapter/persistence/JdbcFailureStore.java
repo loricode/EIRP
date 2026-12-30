@@ -70,7 +70,7 @@ class JdbcFailureStore implements FailureStore {
 
     @Override
     public Optional<Failure> lockByKey(String key) {
-        return jdbc.sql("SELECT " + COLUMNS + " FROM failed_event WHERE event_key = :key FOR UPDATE")
+        return jdbc.sql("SELECT " + COLUMNS + " FROM failed_event WHERE event_key = :key FOR UPDATE WAIT 3")
                 .param("key", key)
                 .query(JdbcFailureStore::toFailure)
                 .optional();
@@ -78,7 +78,7 @@ class JdbcFailureStore implements FailureStore {
 
     @Override
     public Optional<Failure> lockById(UUID failureId) {
-        return jdbc.sql("SELECT " + COLUMNS + " FROM failed_event WHERE failure_id = :id FOR UPDATE")
+        return jdbc.sql("SELECT " + COLUMNS + " FROM failed_event WHERE failure_id = :id FOR UPDATE WAIT 3")
                 .param("id", failureId.toString())
                 .query(JdbcFailureStore::toFailure)
                 .optional();

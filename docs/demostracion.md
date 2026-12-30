@@ -22,7 +22,7 @@ function Get-Token($user) {
 function New-Order {
   $headers = (Get-Token demo-store) + @{ 'Idempotency-Key' = [guid]::NewGuid(); 'X-Correlation-Id' = "demo-$(Get-Random)" }
   $body = '{"customerId":"CUST-001","lines":[{"sku":"KEYBOARD-01","quantity":2}]}'
-  $order = Invoke-RestMethod http://localhost:8081/api/v1/orders -Method Post -Body $body -ContentType application/json -Headers $headers
+  $order = Invoke-RestMethod http://localhost:8080/api/v1/orders -Method Post -Body $body -ContentType application/json -Headers $headers
   [pscustomobject]@{ eventId = $order.eventId; correlation = $headers['X-Correlation-Id'] }
 }
 ```
@@ -35,7 +35,7 @@ $ok = New-Order; $ok
 
 En Grafana, abre *Explore*, elige *Tempo* y busca `{ span.eirp.correlation_id = "demo-..." }` con el valor mostrado.
 
-**Qué contar:** una sola traza cruza dos servicios que no se llaman entre sí. El hueco antes de `outbox publish` es la espera en el outbox. El contexto viajó guardado en Oracle.
+**Qué contar:** una sola traza empieza en el gateway y cruza dos servicios que no se llaman entre sí. El hueco antes de `outbox publish` es la espera en el outbox. El contexto viajó guardado en Oracle.
 
 ## 2. El fallo
 
@@ -58,12 +58,12 @@ Vuelve a arrancar Oracle cuando la traza muestre su cuarto intento fallido, unos
 ```powershell
 docker compose start oracle
 docker compose up -d --wait
-$failure = (Invoke-RestMethod "http://localhost:8083/api/v1/failures?state=OPEN" -Headers (Get-Token operator)).items |
+$failure = (Invoke-RestMethod "http://localhost:8080/api/v1/failures?state=OPEN" -Headers (Get-Token operator)).items |
   Where-Object eventId -eq $bad.eventId
-(Invoke-RestMethod "http://localhost:8083/api/v1/failures/$($failure.id)" -Headers (Get-Token operator)).traceId
+(Invoke-RestMethod "http://localhost:8080/api/v1/failures/$($failure.id)" -Headers (Get-Token operator)).traceId
 
 $request = @{ failureIds = @($failure.id); reason = 'Oracle recuperado' } | ConvertTo-Json
-Invoke-RestMethod http://localhost:8083/api/v1/failures/replays -Method Post -Body $request -ContentType application/json -Headers (Get-Token operator)
+Invoke-RestMethod http://localhost:8080/api/v1/failures/replays -Method Post -Body $request -ContentType application/json -Headers (Get-Token operator)
 ```
 
 Repite la búsqueda por `$bad.correlation`: ahora hay dos trazas, y la del reproceso enlaza con la original.
@@ -73,8 +73,8 @@ Repite la búsqueda por `$bad.correlation`: ahora hay dos trazas, y la del repro
 ## 4. La prueba
 
 ```powershell
-(Invoke-RestMethod "http://localhost:8083/api/v1/failures/$($failure.id)" -Headers (Get-Token operator)).failure | Select-Object state, outcome
-(Invoke-RestMethod "http://localhost:8083/api/v1/audit?failureId=$($failure.id)" -Headers (Get-Token auditor)).items | Select-Object operatorName, action, reason
+(Invoke-RestMethod "http://localhost:8080/api/v1/failures/$($failure.id)" -Headers (Get-Token operator)).failure | Select-Object state, outcome
+(Invoke-RestMethod "http://localhost:8080/api/v1/audit?failureId=$($failure.id)" -Headers (Get-Token auditor)).items | Select-Object operatorName, action, reason
 ```
 
 El fallo queda en `RESOLVED` con resultado `PROCESSED`, y la auditoría dice quién lo decidió y por qué.

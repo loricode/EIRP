@@ -5,6 +5,7 @@ plugins {
 }
 
 val bootBom = libs.spring.boot.bom
+val cloudBom = libs.spring.cloud.bom
 
 subprojects {
     // "services" es solo una carpeta contenedora.
@@ -20,51 +21,68 @@ subprojects {
         toolchain { languageVersion = JavaLanguageVersion.of(21) }
     }
 
+    // config-server debe poder arrancar sin nada más: no valida tokens ni envía telemetría.
+    val platformService = name != "config-server"
+    val dataService = platformService && name != "api-gateway"
+
     dependencies {
         "implementation"(platform(bootBom))
+        "implementation"(platform(cloudBom))
         "implementation"("org.springframework.boot:spring-boot-starter-webmvc")
-        "implementation"("org.springframework.boot:spring-boot-starter-jdbc")
-        "implementation"("org.springframework.boot:spring-boot-starter-flyway")
-        "implementation"("org.springframework.boot:spring-boot-starter-rabbitmq")
         "implementation"("org.springframework.boot:spring-boot-starter-actuator")
-        "implementation"("org.springframework.boot:spring-boot-starter-security-oauth2-resource-server")
-        "implementation"("org.springframework.boot:spring-boot-starter-opentelemetry")
-        "implementation"(rootProject.libs.datasource.micrometer)
-        "implementation"(rootProject.libs.opentelemetry.logback)
-        "runtimeOnly"("org.flywaydb:flyway-database-oracle")
-        "runtimeOnly"("com.oracle.database.jdbc:ojdbc17")
-        "runtimeOnly"("io.micrometer:micrometer-registry-prometheus")
 
         "testImplementation"("org.springframework.boot:spring-boot-starter-test")
         "testImplementation"("org.springframework.boot:spring-boot-starter-webmvc-test")
-        "testImplementation"("org.springframework.boot:spring-boot-starter-opentelemetry-test")
-        "testImplementation"("io.opentelemetry:opentelemetry-sdk-testing")
-        "testImplementation"("org.springframework.boot:spring-boot-testcontainers")
-        "testImplementation"("org.testcontainers:testcontainers-oracle-free")
-        "testImplementation"("org.testcontainers:testcontainers-rabbitmq")
-        "testImplementation"("org.awaitility:awaitility")
-        "testImplementation"(rootProject.libs.archunit)
         "testRuntimeOnly"("org.junit.platform:junit-platform-launcher")
+    }
+
+    if (platformService) {
+        dependencies {
+            "implementation"("org.springframework.boot:spring-boot-starter-security-oauth2-resource-server")
+            "implementation"("org.springframework.boot:spring-boot-starter-opentelemetry")
+            "implementation"("org.springframework.cloud:spring-cloud-starter-config")
+            "implementation"(rootProject.libs.opentelemetry.logback)
+            "runtimeOnly"("io.micrometer:micrometer-registry-prometheus")
+
+            "testImplementation"("org.springframework.boot:spring-boot-starter-opentelemetry-test")
+            "testImplementation"("io.opentelemetry:opentelemetry-sdk-testing")
+            "testImplementation"("org.awaitility:awaitility")
+        }
+        // Apoyo común a las pruebas (emisor de tokens). No llega al código de producción.
+        extensions.getByType<SourceSetContainer>()["test"].java.srcDir(rootProject.file("testing/java"))
+    }
+
+    if (dataService) {
+        dependencies {
+            "implementation"("org.springframework.boot:spring-boot-starter-jdbc")
+            "implementation"("org.springframework.boot:spring-boot-starter-flyway")
+            "implementation"("org.springframework.boot:spring-boot-starter-rabbitmq")
+            "implementation"(rootProject.libs.datasource.micrometer)
+            "runtimeOnly"("org.flywaydb:flyway-database-oracle")
+            "runtimeOnly"("com.oracle.database.jdbc:ojdbc17")
+
+            "testImplementation"("org.springframework.boot:spring-boot-testcontainers")
+            "testImplementation"("org.testcontainers:testcontainers-oracle-free")
+            "testImplementation"("org.testcontainers:testcontainers-rabbitmq")
+            "testImplementation"(rootProject.libs.archunit)
+        }
+
+        // El contrato entre servicios se empaqueta desde su única ubicación.
+        tasks.named<ProcessResources>("processResources") {
+            from(rootProject.file("contracts")) {
+                include("*.schema.json")
+                into("contracts")
+            }
+        }
+        tasks.named<ProcessResources>("processTestResources") {
+            from(rootProject.file("contracts/examples")) { into("contracts/examples") }
+        }
     }
 
     tasks.withType<JavaCompile>().configureEach {
         options.encoding = "UTF-8"
         options.compilerArgs.addAll(listOf("-parameters", "-Xlint:all,-processing,-serial"))
     }
-
-    // El contrato entre servicios se empaqueta desde su única ubicación.
-    tasks.named<ProcessResources>("processResources") {
-        from(rootProject.file("contracts")) {
-            include("*.schema.json")
-            into("contracts")
-        }
-    }
-    tasks.named<ProcessResources>("processTestResources") {
-        from(rootProject.file("contracts/examples")) { into("contracts/examples") }
-    }
-
-    // Apoyo común a las pruebas (emisor de tokens). No llega al código de producción.
-    extensions.getByType<SourceSetContainer>()["test"].java.srcDir(rootProject.file("testing/java"))
 
     // unitTest no necesita Docker; test ejecuta todo.
     val testSourceSet = extensions.getByType<SourceSetContainer>()["test"]
@@ -78,6 +96,8 @@ subprojects {
     tasks.named<Test>("test") { useJUnitPlatform() }
     tasks.withType<Test>().configureEach {
         maxHeapSize = "512m"
+        // Las pruebas usan los valores incluidos en cada servicio.
+        environment("CONFIG_ENABLED", "false")
         testLogging {
             events("passed", "failed", "skipped")
             exceptionFormat = TestExceptionFormat.FULL

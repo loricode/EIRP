@@ -56,18 +56,27 @@ Cada nivel espera menos que el que lo llama. Si no, el exterior abandona mientra
 | Espera | Plazo inicial |
 | --- | --- |
 | Conexión libre del grupo | 2 s |
-| Consulta a Oracle | 3 s |
-| Transacción completa | 5 s |
-| Lectura del socket de Oracle | 6 s |
+| Comprobar que esa conexión sigue viva | 1 s |
+| Consulta suelta a Oracle | 3 s |
+| Transacción completa, consultas incluidas | 4 s |
+| Lectura del socket de Oracle | 5 s |
 | Respuesta de un servicio al gateway | 8 s |
 
-El plazo de consulta pide a Oracle que la cancele, lo que no sirve si Oracle está colgado. Para ese caso está el del socket, que cierra la conexión. En `event-processor`, un plazo vencido es un fallo transitorio y sigue los reintentos de siempre. Si Oracle confirmó antes del corte, `processed_event` evita repetir el efecto.
+En el peor caso, un servicio contesta a los 8 s: 2 de espera, 1 de comprobación y 5 de lectura. Las tareas que publican lotes tienen 15 s por transacción, porque esperan las confirmaciones de RabbitMQ y nadie aguarda su respuesta.
+
+El plazo de consulta pide a Oracle que la cancele, lo que no sirve si Oracle está colgado. Para ese caso está el del socket, que cierra la conexión.
+
+Se midió además que esta imagen de Oracle (`DISABLE_OOB=ON`) atiende la cancelación mientras ejecuta, pero no mientras espera un bloqueo. Por eso los `SELECT ... FOR UPDATE` llevan `WAIT 3`: el límite lo aplica el servidor y la conexión se conserva. En una inserción que espera a otra sesión no hay equivalente, y actúa el corte a los 5 s. En `event-processor`, un plazo vencido es un fallo transitorio y sigue los reintentos de siempre. Si Oracle confirmó antes del corte, `processed_event` evita repetir el efecto.
 
 El plazo del gateway es el de su cliente HTTP. No se usa el `TimeLimiter` de Resilience4j, que ejecuta la llamada en otro hilo y complica la traza.
+
+Es un plazo sin recibir datos, no un plazo total. Un servicio que enviara su respuesta a goteo podría superarlo; los de este sistema envían respuestas pequeñas de una vez. El cuerpo de la petición sí tiene un plazo total, de 5 s, y se lee antes de llamar al servicio: así un cliente lento no cuenta como un fallo del servicio.
 
 ### 3. Un disyuntor por servicio de destino
 
 Cuentan como fallo los errores de conexión, los plazos vencidos y las respuestas 500, 502, 503 y 504. Una llamada de más de 3 s cuenta como lenta. Con al menos 10 llamadas recientes y la mitad fallidas o lentas, se abre 10 s y después prueba con 3 peticiones.
+
+Se usan los módulos de Resilience4j directamente, no los filtros de Spring Cloud Gateway: estos no distinguen en la respuesta entre una petición que no llegó al servicio (503) y otra que pudo completarse (504), ni indican `Retry-After`.
 
 `operations-service` no lleva disyuntor hacia el procesador: es una sola tarea periódica que ya espera más tras cada fallo.
 
@@ -79,11 +88,13 @@ Con hilos virtuales el gateway puede acumular miles de esperas, y todas llegarí
 
 Repetir peticiones multiplica la carga justo cuando el servicio está saturado. Reintenta el cliente, que conoce su clave de idempotencia y recibe `Retry-After`.
 
+Los clientes HTTP también reintentan sin decirlo. El del JDK repite las consultas cuando se corta la conexión y no permite evitarlo, así que se usa Apache HttpClient con sus reintentos desactivados.
+
 Un 504 es un resultado incierto: la orden pudo registrarse. La respuesta lo dice y recomienda repetir con la misma clave.
 
 ### 6. Límite por cliente en memoria
 
-Un *token bucket* (Bucket4j) por cada sistema, identificado con el `azp` del token: 50 peticiones por segundo y ráfagas de 100. Los usuarios se cuentan por su identificador, porque todos comparten el cliente de la terminal.
+Un *token bucket* (Bucket4j) por cada sistema, identificado con el `sub` del token: 50 peticiones por segundo y ráfagas de 100. Con el `azp` compartirían límite todos los usuarios de una misma aplicación. El `azp` sí sirve para dar a un sistema un límite propio.
 
 - **Redis**: necesario para compartir el límite entre instancias. Con una sola, añade memoria y otra dependencia que puede fallar.
 
@@ -107,7 +118,7 @@ En Kubernetes, un ConfigMap cumple esta función. La etapa 9 decidirá si `confi
 
 ### 9. Solo los límites cambian en marcha
 
-`POST /actuator/refresh` en el gateway, con el permiso `config:refresh`, vuelve a leer los límites. El valor se valida antes de sustituir al vigente. Plazos y disyuntores se aplican al reiniciar: cambiarlos con llamadas en curso es más difícil de razonar y se necesita menos.
+`POST /api/v1/config/refresh` en el gateway, con el permiso `config:refresh`, vuelve a leer los límites en un entorno aparte. Solo si son válidos sustituyen a los vigentes; un nombre mal escrito también es un error. No se usa `/actuator/refresh`, que cambia la configuración en uso antes de poder validarla. Plazos y disyuntores se aplican al reiniciar: cambiarlos con llamadas en curso es más difícil de razonar y se necesita menos.
 
 Quién cambió un valor y por qué queda en el historial de Git.
 
@@ -141,7 +152,7 @@ El gateway no escribe en ningún sistema, así que no puede quedar a medias entr
 ## Migration Plan
 
 1. Añadir a `.env` la contraseña del servidor de configuración.
-2. `docker compose up -d --build --wait`. No hay cambios de datos. Keycloak importa el permiso nuevo al recrear su contenedor.
+2. `docker compose up -d --build --wait`. No hay cambios de datos. Keycloak importa el permiso nuevo al recrear su contenedor, lo que provoca el cambio de `EIRP_REALM_VERSION` en `compose.yaml`.
 3. Usar `http://localhost:8080` en lugar de los puertos anteriores.
 
 Para volver atrás se despliega la versión anterior.

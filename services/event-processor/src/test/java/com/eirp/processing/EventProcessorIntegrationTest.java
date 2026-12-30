@@ -53,6 +53,8 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.oracle.OracleContainer;
 import org.testcontainers.rabbitmq.RabbitMQContainer;
@@ -112,6 +114,9 @@ class EventProcessorIntegrationTest {
 
     @Autowired
     ConnectionFactory connections;
+
+    @Autowired
+    PlatformTransactionManager transactions;
 
     @MockitoSpyBean
     ReservationLedger ledger;
@@ -212,6 +217,25 @@ class EventProcessorIntegrationTest {
         assertThat(view.history()).extracting(HistoryEntry::status)
                 .containsExactly(EventStatus.RETRYING, EventStatus.RETRYING, EventStatus.PROCESSED);
         assertThat(view.history()).extracting(HistoryEntry::attempt).containsExactly(1, 2, 3);
+        assertThat(available("A")).isEqualTo(8);
+    }
+
+    @Test
+    void doesNotWaitForeverForALockedRow() {
+        OrderAccepted event = event(new Line("A", 2));
+        TransactionTemplate other = new TransactionTemplate(transactions);
+        other.setTimeout(60);
+
+        other.executeWithoutResult(status -> {
+            jdbc.sql("SELECT available FROM inventory WHERE sku = 'A' FOR UPDATE").query(Integer.class).single();
+            publish(event);
+            EventView waiting = awaitStatus(event, EventStatus.RETRYING);
+            assertThat(waiting.history().getFirst().reason())
+                    .as("lo decide Oracle, sin cortar la conexión")
+                    .startsWith("PessimisticLockingFailureException");
+        });
+
+        awaitStatus(event, EventStatus.PROCESSED);
         assertThat(available("A")).isEqualTo(8);
     }
 

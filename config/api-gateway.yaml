@@ -1,0 +1,22 @@
+spring:
+  http:
+    clients:
+      connect-timeout: 1s
+      read-timeout: 8s
+
+eirp:
+  gateway:
+    max-concurrent-calls: 50
+    breaker:
+      window: 20
+      minimum-calls: 10
+      failure-percentage: 50
+      slow-call: 3s
+      open-for: 10s
+      trial-calls: 3
+  # Lo único que puede cambiar sin reiniciar: POST /api/v1/config/refresh.
+  limits:
+    standard: { per-second: 50, burst: 100 }
+    clients:
+      # Envía por lotes: menos ritmo sostenido y ráfagas mayores.
+      demo-marketplace: { per-second: 20, burst: 200 }

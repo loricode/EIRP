@@ -13,8 +13,10 @@ import base64
 import json
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -25,10 +27,14 @@ from concurrent.futures import ThreadPoolExecutor
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 PROJECT = "eirp-failure"
+# Las API se usan a través del gateway. Los puertos directos sirven para ver el estado de cada servicio.
+GATEWAY = "http://127.0.0.1:18080"
 ORDERS, EVENTS, OPERATIONS = "http://127.0.0.1:18081", "http://127.0.0.1:18082", "http://127.0.0.1:18083"
 RABBIT = "http://127.0.0.1:25672"
 GRAFANA = "http://127.0.0.1:13001"
 TOKENS = "http://localhost:18180/realms/eirp/protocol/openid-connect/token"
+# Copia de la configuración central: los escenarios la modifican.
+CONFIG = pathlib.Path(tempfile.gettempdir()) / "eirp-failure-config"
 # Contraseñas de un entorno efímero que solo escucha en 127.0.0.1.
 ENV = {
     "ORACLE_ADMIN_PASSWORD": "failure1", "ORDERS_DB_PASSWORD": "failure2", "FULFILLMENT_DB_PASSWORD": "failure3",
@@ -38,12 +44,14 @@ ENV = {
     "OPERATIONS_OWNER_DB_PASSWORD": "failure5", "OPERATIONS_DB_PASSWORD": "failure6", "KEYCLOAK_PORT": "18180",
     "KEYCLOAK_ADMIN_PASSWORD": "failure7", "DEMO_USER_PASSWORD": "failure8", "DEMO_CLIENT_SECRET": "failure9",
     "OPERATIONS_CLIENT_SECRET": "failure10", "GRAFANA_ADMIN_PASSWORD": "failure11", "GRAFANA_PORT": "13001",
+    "CONFIG_SERVER_PASSWORD": "failure12", "CONFIG_SERVER_PORT": "18888", "GATEWAY_PORT": "18080",
+    "CONFIG_DIR": CONFIG.as_posix(),
 }
 
 
 def compose(*args, stdin=None):
     # Las variables del proceso tienen prioridad sobre las del archivo .env.
-    result = subprocess.run(["docker", "compose", "-p", PROJECT, *args], cwd=ROOT, env={**os.environ, **ENV}, input=stdin,
+    result = subprocess.run(["docker", "compose", "-p", PROJECT, "-f", "compose.yaml", "-f", "compose.debug.yaml", *args], cwd=ROOT, env={**os.environ, **ENV}, input=stdin,
                             capture_output=True, text=True, encoding="utf-8")
     if result.returncode != 0:
         raise RuntimeError(f"docker compose {' '.join(args)}\n{result.stdout}{result.stderr}")
@@ -51,15 +59,21 @@ def compose(*args, stdin=None):
 
 
 def request(url, body=None, headers=None, token=None):
+    return exchange(url, body, headers, token)[:2]
+
+
+def exchange(url, body=None, headers=None, token=None, timeout=15):
+    """Estado, cuerpo y cabeceras de la respuesta, y segundos que tardó."""
+    started = time.perf_counter()  # El otro reloj avanza de 16 en 16 ms en Windows.
     data = json.dumps(body).encode() if body is not None else None
     headers = {"Content-Type": "application/json", **(headers or {})}
     if token:
         headers["Authorization"] = "Bearer " + token
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, data, headers), timeout=10) as response:
-            return response.status, response.read().decode()
+        with urllib.request.urlopen(urllib.request.Request(url, data, headers), timeout=timeout) as response:
+            return response.status, response.read().decode(), response.headers, time.perf_counter() - started
     except urllib.error.HTTPError as error:
-        return error.code, error.read().decode()
+        return error.code, error.read().decode(), error.headers, time.perf_counter() - started
 
 
 _tokens, _tokens_lock = {}, threading.Lock()
@@ -71,7 +85,7 @@ def token(name):
         value, expires = _tokens.get(name, (None, 0))
         if time.monotonic() < expires - 60:
             return value
-        if name in ("operator", "viewer", "auditor"):
+        if name in ("operator", "viewer", "auditor", "maintainer"):
             form = {"grant_type": "password", "client_id": "eirp-cli", "username": name,
                     "password": ENV["DEMO_USER_PASSWORD"]}
         else:
@@ -106,7 +120,7 @@ def place_order(quantity=1, sku="KEYBOARD-01", customer="FAILURE-TEST", key=None
     body = {"customerId": customer, "lines": [{"sku": sku, "quantity": quantity}]}
 
     def attempt():
-        status, text = request(ORDERS + "/api/v1/orders", body, headers, token("demo-store"))
+        status, text = request(GATEWAY + "/api/v1/orders", body, headers, token("demo-store"))
         return json.loads(text)["eventId"] if status == 202 else None
 
     return wait_until("orden aceptada", attempt, 60)
@@ -118,7 +132,7 @@ def place_orders(count):
 
 
 def event(event_id):
-    status, text = request(f"{EVENTS}/api/v1/events/{event_id}", token=token("operator"))
+    status, text = request(f"{GATEWAY}/api/v1/events/{event_id}", token=token("operator"))
     return json.loads(text) if status == 200 else None
 
 
@@ -179,7 +193,7 @@ def failures():
     """Todos los fallos por eventId."""
     found, before = {}, ""
     while True:
-        status, text = request(f"{OPERATIONS}/api/v1/failures?limit=100{before}", token=token("viewer"))
+        status, text = request(f"{GATEWAY}/api/v1/failures?limit=100{before}", token=token("viewer"))
         if status != 200:
             raise RuntimeError(f"Fallos: {status} {text}")
         page = json.loads(text)
@@ -198,7 +212,7 @@ def wait_failures(event_ids, state, timeout=90):
 
 def replay(event_ids, reason):
     known = failures()
-    status, text = request(OPERATIONS + "/api/v1/failures/replays",
+    status, text = request(GATEWAY + "/api/v1/failures/replays",
                            {"failureIds": [known[e]["id"] for e in event_ids], "reason": reason}, token=token("operator"))
     expect(status, 202, "respuesta al reproceso")
     expect(sum(r["accepted"] for r in json.loads(text)["results"]), len(event_ids), "reprocesos aceptados")
@@ -220,9 +234,9 @@ def prometheus(query):
     return [float(r["value"][1]) for r in result if r["value"][1] != "NaN"]
 
 
-def logs(selector, since):
+def logs(selector, since, limit=5000):
     result = grafana("/api/datasources/proxy/uid/loki/loki/api/v1/query_range",
-                     query=selector, start=int(since * 1e9), end=int((time.time() + 5) * 1e9), limit=5000)
+                     query=selector, start=int(since * 1e9), end=int((time.time() + 5) * 1e9), limit=limit)
     return [(stream["stream"], line) for stream in result["data"]["result"] for _, line in stream["values"]]
 
 
@@ -272,6 +286,9 @@ def scenario_isolation():
 
 def scenario_rabbitmq():
     """RabbitMQ caído: se aceptan 100 órdenes y se procesan todas cuando vuelve."""
+    # "increase" no ve la primera medida de una serie: debe existir antes de la caída.
+    wait_status([place_order()], "PROCESSED")
+    wait_until("hay medidas anteriores", lambda: prometheus('eirp_order_completion_seconds_count{outcome="PROCESSED"}'), 30)
     before = stock()
     compose("kill", "rabbitmq")
     events = place_orders(100)
@@ -320,7 +337,7 @@ def scenario_oracle():
     wait_status(events, "DEAD_LETTERED", 120)
     expect([h["status"] for h in event(events[0])["history"]], ["RETRYING"] * 3 + ["DEAD_LETTERED"], "historial")
     compose("start", "oracle")
-    wait_until("servicios disponibles", lambda: all(map(healthy, (ORDERS, EVENTS, OPERATIONS))), 120)
+    wait_until("servicios disponibles", lambda: all(map(healthy, (GATEWAY, ORDERS, EVENTS, OPERATIONS))), 120)
     known = wait_failures(events, "OPEN")
     print("    motivo:", known[events[0]]["reason"][:100])
     detail = json.loads(request(f"{OPERATIONS}/api/v1/failures/{known[events[0]]['id']}", token=token("viewer"))[1])
@@ -382,7 +399,7 @@ def scenario_applied():
 def scenario_access():
     """Cada función puede hacer solo lo suyo, con tokens reales de Keycloak."""
     body = {"customerId": "FAILURE-TEST", "lines": [{"sku": "MOUSE-01", "quantity": 1}]}
-    order = lambda **how: request(ORDERS + "/api/v1/orders", body, {"Idempotency-Key": "same-key"}, **how)
+    order = lambda **how: request(GATEWAY + "/api/v1/orders", body, {"Idempotency-Key": "same-key"}, **how)
     expect(order()[0], 401, "orden sin token")
     expect(order(token=token("viewer"))[0], 403, "orden con un usuario lector")
     status, text = order(token=token("demo-store"))
@@ -390,11 +407,11 @@ def scenario_access():
     first = json.loads(text)["orderId"]
     expect(json.loads(order(token=token("demo-marketplace"))[1])["orderId"] != first, True,
            "misma clave, otro sistema: otra orden")
-    expect(request(f"{ORDERS}/api/v1/orders/{first}", token=token("demo-marketplace"))[0], 404, "orden ajena")
+    expect(request(f"{GATEWAY}/api/v1/orders/{first}", token=token("demo-marketplace"))[0], 404, "orden ajena")
     replays = {"failureIds": [str(uuid.uuid4())], "reason": "x"}
-    expect(request(OPERATIONS + "/api/v1/failures/replays", replays, token=token("viewer"))[0], 403, "reproceso por un lector")
-    expect(request(OPERATIONS + "/api/v1/audit", token=token("operator"))[0], 403, "auditoría para un operador")
-    expect(request(OPERATIONS + "/api/v1/audit", token=token("auditor"))[0], 200, "auditoría para un auditor")
+    expect(request(GATEWAY + "/api/v1/failures/replays", replays, token=token("viewer"))[0], 403, "reproceso por un lector")
+    expect(request(GATEWAY + "/api/v1/audit", token=token("operator"))[0], 403, "auditoría para un operador")
+    expect(request(GATEWAY + "/api/v1/audit", token=token("auditor"))[0], 200, "auditoría para un auditor")
 
 
 def scenario_keycloak():
@@ -445,7 +462,7 @@ def scenario_tracing():
 
     found = wait_until("traza completa", complete)
     print("    recorrido:", ", ".join(sorted({f"{s['service']}: {s['name']}" for s in found}))[:600])
-    expect({s["service"] for s in found}, {"order-service", "event-processor"}, "servicios en la traza")
+    expect({s["service"] for s in found}, {"api-gateway", "order-service", "event-processor"}, "servicios en la traza")
     expect(any("/api/v1/orders" in s["name"] for s in found), True, "contiene la petición HTTP")
     expect(any("outbox_event" in s["text"] for s in found), True, "contiene la escritura en Oracle del evento")
     expect(any(s["name"] == "outbox publish" for s in found), True, "contiene la publicación")
@@ -459,17 +476,19 @@ def scenario_tracing():
     replay_trace, = set(wait_trace(correlation, since, 2)) - {order_trace}
     found = wait_until("traza del reproceso", lambda: (lambda f: f if any(
         s["service"] == "event-processor" for s in f) else None)(spans(replay_trace)))
-    expect({s["service"] for s in found}, {"operations-service", "event-processor"}, "servicios en el reproceso")
+    expect({s["service"] for s in found}, {"api-gateway", "operations-service", "event-processor"}, "servicios en el reproceso")
     expect([s["links"] for s in found if s["name"] == "replay publish"], [[order_trace]], "enlace a la traza original")
 
 
 def scenario_latency():
     """Una fila bloqueada retrasa unos pocos eventos: lo muestra el P99, no el P50."""
     quantile = lambda q: prometheus(f'histogram_quantile({q}, sum by (le) (increase('
-                                    'spring_rabbit_listener_seconds_bucket{service_name="event-processor"}[30s])))')[0]
+                                    'spring_rabbit_listener_seconds_bucket{service_name="event-processor"}[30s])))')
+    both = lambda: (lambda p50, p99: (p50[0], p99[0]) if p50 and p99 else None)(quantile(0.5), quantile(0.99))
     wait_status(place_orders(150), "PROCESSED")
-    time.sleep(25)
-    normal = quantile(0.5), quantile(0.99)
+    # Un envío completo de métricas. Más tarde, las medidas saldrían del intervalo consultado.
+    time.sleep(11)
+    normal = wait_until("hay medidas del procesador", both, 15)
     lock = threading.Thread(target=sql, args=("FULFILLMENT", ENV["FULFILLMENT_DB_PASSWORD"],
         "SELECT available FROM inventory WHERE sku = 'MOUSE-01' FOR UPDATE;\n"
         "EXEC DBMS_SESSION.SLEEP(5);\nROLLBACK"))
@@ -480,7 +499,7 @@ def scenario_latency():
     lock.join()
     wait_status(slow + events, "PROCESSED")
     time.sleep(12)
-    after = quantile(0.5), quantile(0.99)
+    after = wait_until("hay medidas tras el bloqueo", both, 15)
     print(f"    P50: {normal[0] * 1000:.0f} -> {after[0] * 1000:.0f} ms; P99: {normal[1] * 1000:.0f} -> {after[1] * 1000:.0f} ms")
     expect(after[1] > 1 and after[1] > 5 * normal[1], True, "el P99 sube")
     expect(after[0] < 1.5 * normal[0], True, "el P50 se mantiene")
@@ -522,7 +541,8 @@ def scenario_saturation():
     lock.join()
     peak = lambda name: max(prometheus(f'max_over_time({name}{{service_name="order-service"}}[1m])') or [0])
     wait_until("se ven peticiones esperando conexión", lambda: peak("hikaricp_connections_pending") > 0, 30)
-    expect(peak("hikaricp_connections_active"), 10, "conexiones en uso")
+    # De 10. Las que esperan más de 5 s se cortan y se renuevan, y la medida puede coincidir con un relevo.
+    expect(peak("hikaricp_connections_active") >= 8, True, f"conexiones en uso: {peak('hikaricp_connections_active'):.0f}")
     print(f"    peticiones esperando una conexión: {peak('hikaricp_connections_pending'):.0f}")
     wait_until("order-service se recupera", lambda: healthy(ORDERS))
 
@@ -537,7 +557,7 @@ def scenario_telemetry():
     compose("kill", "observability")
     wait_status(place_orders(100), "PROCESSED")
     expect(before - stock(), 100, "unidades descontadas sin observabilidad")
-    expect(all(map(healthy, (ORDERS, EVENTS, OPERATIONS))), True, "los tres servicios disponibles")
+    expect(all(map(healthy, (GATEWAY, ORDERS, EVENTS, OPERATIONS))), True, "los servicios disponibles")
     compose("start", "observability")
     wait_until("Grafana disponible", lambda: request(GRAFANA + "/api/health")[0] == 200)
     since, correlation = time.time() - 5, f"after-{uuid.uuid4()}"
@@ -583,7 +603,7 @@ def scenario_dashboard():
     since = time.time() - 900
     wait_status(place_orders(40), "PROCESSED")
     for _ in range(5):  # Órdenes distintas (aquí, inexistentes): deben compartir una sola ruta.
-        request(f"{ORDERS}/api/v1/orders/{uuid.uuid4()}", token=token("demo-store"))
+        request(f"{GATEWAY}/api/v1/orders/{uuid.uuid4()}", token=token("demo-store"))
     time.sleep(22)
     empty, checked = [], 0
     for panel in grafana("/api/dashboards/uid/eirp")["dashboard"]["panels"]:
@@ -594,7 +614,7 @@ def scenario_dashboard():
             elif kind == "tempo":
                 found = search_traces(target["query"], since)
             else:
-                found = logs(target["expr"], since)
+                found = logs(target["expr"], since, target["maxLines"])
             checked += 1
             if not found:
                 empty.append(f"{panel['title']}: {target.get('expr') or target.get('query')}")
@@ -617,6 +637,218 @@ def scenario_idle():
     expect(search_traces("{}", since), [], "trazas nuevas")
 
 
+def order_body(sku="KEYBOARD-01"):
+    return {"customerId": "FAILURE-TEST", "lines": [{"sku": sku, "quantity": 1}]}
+
+
+def percentile(values, q):
+    return sorted(values)[min(len(values) - 1, int(len(values) * q))]
+
+
+def breaker_open(service):
+    """1 si el panel lo muestra abierto."""
+    return prometheus(f'resilience4j_circuitbreaker_state{{name="{service}",state="open"}}')
+
+
+def stored_orders(key):
+    return int(sql("ORDERS", ENV["ORDERS_DB_PASSWORD"], f"SELECT COUNT(*) FROM orders WHERE idempotency_key = '{key}'"))
+
+
+def scenario_frozen():
+    """order-service no responde bajo carga: los demás no lo notan, se rechaza rápido y vuelve solo."""
+    known = place_order()
+    wait_status([known], "PROCESSED")
+    # Con el disyuntor abierto de antes no habría llamadas bloqueadas y la prueba no demostraría nada.
+    wait_until("el disyuntor está cerrado", lambda: place_order(sku="FROZEN") and prometheus(
+        'resilience4j_circuitbreaker_state{name="order-service",state="closed"}') == [1], 60)
+    queries = (("fallos", "/api/v1/failures", "viewer"), ("eventos", f"/api/v1/events/{known}", "operator"))
+
+    def latencies():
+        times = {name: [] for name, _, _ in queries}
+        for _ in range(60):
+            for name, path, user in queries:
+                status, _, _, seconds = exchange(GATEWAY + path, token=token(user))
+                if status != 200:
+                    raise AssertionError(f"{name}: {status}")
+                times[name].append(seconds)
+            time.sleep(0.03)
+        return times
+
+    normal = latencies()
+    answers, stop = [], threading.Event()
+    bearers = [token("demo-store"), token("demo-marketplace")]
+
+    def insist(number):
+        while not stop.is_set():
+            # Un SKU desconocido: las que se registren al final no cambian el inventario.
+            status, _, _, seconds = exchange(GATEWAY + "/api/v1/orders", order_body("FROZEN"),
+                                             {"Idempotency-Key": str(uuid.uuid4())}, bearers[number % 2])
+            answers.append((status, seconds))
+            time.sleep(1)
+
+    compose("pause", "order-service")
+    with ThreadPoolExecutor(80) as pool:
+        for number in range(80):
+            pool.submit(insist, number)
+        try:
+            time.sleep(1)
+            under_load = latencies()
+            wait_until("el gateway deja de llamar", lambda: exchange(
+                GATEWAY + f"/api/v1/orders/{uuid.uuid4()}", token=bearers[0])[1].find("circuit_open") > 0, 30)
+        finally:
+            stop.set()
+    for name in normal:
+        before, after = percentile(normal[name], 0.95), percentile(under_load[name], 0.95)
+        print(f"    P95 de {name}: {before * 1000:.0f} ms normal, {after * 1000:.0f} ms con order-service bloqueado")
+        expect(after < max(0.1, 3 * before), True, f"{name} no se retrasa")
+    print("    respuestas:", {s: sum(1 for status, _ in answers if status == s) for s in sorted({s for s, _ in answers})})
+    expect(sum(1 for status, _ in answers if status == 504) >= 50, True, "hubo 50 llamadas bloqueadas a la vez")
+    expect(max(seconds for _, seconds in answers) < 10, True, "ninguna petición supera los 10 s")
+
+    def rejected_quickly():
+        found = []
+        while len(found) < 10:
+            status, text, headers, seconds = exchange(GATEWAY + "/api/v1/orders", order_body("FROZEN"),
+                                                      {"Idempotency-Key": str(uuid.uuid4())}, bearers[0])
+            if status == 503 and "circuit_open" in text:
+                found.append((seconds, headers["Retry-After"]))
+        return found
+
+    found = rejected_quickly()
+    print(f"    rechazo con el disyuntor abierto: {max(s for s, _ in found) * 1000:.0f} ms como máximo")
+    expect(max(s for s, _ in found) < 0.1, True, "responde en menos de 100 ms")
+    expect(all(int(wait) >= 1 for _, wait in found), True, "indica cuánto esperar")
+    wait_until("el panel muestra el disyuntor abierto", lambda: prometheus(
+        'max_over_time(resilience4j_circuitbreaker_state{name="order-service",state="open"}[1m])') == [1], 30)
+    rejected = wait_until("el panel muestra los rechazos", lambda: sum(prometheus(
+        'eirp_gateway_rejections_total{destination="order-service",reason="circuit_open"}')), 30)
+    print(f"    en el panel: disyuntor abierto y {rejected:.0f} rechazos por ello")
+    compose("unpause", "order-service")
+    started = time.monotonic()
+    wait_status([place_order()], "PROCESSED")
+    print(f"    vuelve a aceptar órdenes en {time.monotonic() - started:.0f} s, sin intervención")
+    wait_until("el disyuntor se cierra", lambda: place_order(sku="FROZEN") and breaker_open("order-service") == [0], 60)
+
+
+def scenario_hung():
+    """Oracle deja de responder sin cerrar las conexiones: todo espera con plazo y se recupera solo."""
+    before, key = stock(), str(uuid.uuid4())
+    compose("pause", "event-processor")
+    events = place_orders(30)
+    wait_until("eventos publicados", lambda: metric("eirp_outbox_pending") == 0)
+    compose("pause", "oracle")
+    compose("unpause", "event-processor")
+    started, answers = time.monotonic(), []
+    while time.monotonic() - started < 12:
+        answers.append(exchange(ORDERS + "/api/v1/orders", order_body(), {"Idempotency-Key": key}, token("demo-store")))
+    compose("unpause", "oracle")
+    print("    respuestas:", [f"{status} en {seconds:.1f} s" for status, _, _, seconds in answers][:6])
+    expect({status for status, *_ in answers}, {503}, "respuesta de order-service")
+    expect(max(seconds for *_, seconds in answers) < 8, True, "antes de que venza el plazo del gateway")
+    events.append(place_order(key=key))
+    wait_status(events, "PROCESSED", 120)
+    retried = sum(1 for e in events if len(event(e)["history"]) > 1)
+    expect(retried > 0, True, f"eventos que fallaron y se reintentaron ({retried})")
+    expect(stored_orders(key), 1, "órdenes con la clave repetida")
+    expect(before - stock(), 31, "unidades descontadas")
+
+
+def scenario_uncertain():
+    """El gateway responde 504 a una orden que sí se registra: repetirla con la misma clave no crea otra."""
+    before, key, bearer = stock(), str(uuid.uuid4()), token("demo-store")
+    compose("pause", "order-service")
+    status, text, _, seconds = exchange(GATEWAY + "/api/v1/orders", order_body(), {"Idempotency-Key": key}, bearer)
+    compose("unpause", "order-service")
+    expect(status, 504, f"respuesta tras {seconds:.1f} s")
+    expect("may have completed" in text, True, "advierte que pudo completarse")
+    wait_until("la orden se registra después", lambda: stored_orders(key) == 1, 20)
+    wait_status([place_order(key=key)], "PROCESSED")
+    expect(stored_orders(key), 1, "órdenes tras el reintento")
+    expect(before - stock(), 1, "unidades descontadas")
+
+
+def refresh_limits(per_second, burst, user="maintainer"):
+    """Cambia el límite de demo-marketplace en la configuración central y lo aplica."""
+    path = CONFIG / "api-gateway.yaml"
+    text = path.read_text(encoding="utf-8")
+    line = next(l for l in text.splitlines() if "demo-marketplace:" in l)
+    path.write_text(text.replace(line, f"      demo-marketplace: {{ per-second: {per_second}, burst: {burst} }}"), encoding="utf-8")
+    return exchange(GATEWAY + "/api/v1/config/refresh", {}, token=token(user))
+
+
+def scenario_limits():
+    """Un cliente supera su límite y otro no lo nota. El límite cambia sin reiniciar."""
+    expect(refresh_limits(2, 5, "operator")[0], 403, "cambio sin permiso")
+    expect(refresh_limits(2, 5)[0], 200, "cambio aplicado")
+    bearer, answers, until = token("demo-marketplace"), [], time.monotonic() + 5
+
+    def flood(_):
+        while time.monotonic() < until:
+            answers.append(exchange(f"{GATEWAY}/api/v1/orders/{uuid.uuid4()}", token=bearer))
+
+    with ThreadPoolExecutor(5) as pool:
+        flooding = [pool.submit(flood, n) for n in range(4)]
+        others = []
+        for _ in range(40):
+            others.append(exchange(GATEWAY + "/api/v1/orders", order_body("LIMITS"), {"Idempotency-Key": str(uuid.uuid4())},
+                                   token("demo-store")))
+            time.sleep(0.05)
+        for task in flooding:
+            task.result()
+    allowed = [a for a in answers if a[0] == 404]
+    limited = [a for a in answers if a[0] == 429]
+    expect(len(allowed) + len(limited), len(answers), "todas atendidas o limitadas")
+    expect(5 <= len(allowed) <= 5 + 2 * 5 + 2, True, f"atendidas {len(allowed)} de {len(answers)} con 2 por segundo y ráfaga de 5")
+    expect({a[0] for a in others}, {202}, "respuestas al otro cliente")
+    time.sleep(int(limited[-1][2]["Retry-After"]))
+    expect(exchange(f"{GATEWAY}/api/v1/orders/{uuid.uuid4()}", token=bearer)[0], 404, "tras esperar lo indicado")
+    for invalid in ("-1", "many"):
+        expect(refresh_limits(invalid, 5)[0], 422, f"límite '{invalid}'")
+    status = [exchange(f"{GATEWAY}/api/v1/orders/{uuid.uuid4()}", token=bearer)[0] for _ in range(12)]
+    expect(429 in status, True, "se mantiene el límite anterior")
+    expect(refresh_limits(20, 200)[0], 200, "límite restaurado")
+    expect({exchange(f"{GATEWAY}/api/v1/orders/{uuid.uuid4()}", token=bearer)[0] for _ in range(30)}, {404}, "con el límite ampliado")
+
+
+def scenario_configuration():
+    """config-server caído: nadie se detiene, un servicio que se reinicia arranca y el panel lo muestra."""
+    central = lambda: {r["metric"]["service_name"]: int(r["value"][1]) for r in grafana(
+        "/api/datasources/proxy/uid/prometheus/api/v1/query", query="min by (service_name) (eirp_config_central)")["data"]["result"]}
+    names = ("api-gateway", "order-service", "event-processor", "operations-service")
+    server = "http://127.0.0.1:18888/order-service/default"
+    expect(request(server)[0], 401, "consulta sin credenciales")
+    wait_until("todos con la configuración central", lambda: central() == dict.fromkeys(names, 1), 40)
+    compose("kill", "config-server")
+    wait_status([place_order()], "PROCESSED")
+    expect(exchange(GATEWAY + "/api/v1/config/refresh", {}, token=token("maintainer"))[0], 503, "aplicar cambios sin config-server")
+    subprocess.run(["docker", "restart", f"{PROJECT}-order-service-1"], check=True, capture_output=True)
+    wait_until("order-service arranca sin config-server", lambda: healthy(ORDERS))
+    wait_status([place_order()], "PROCESSED")
+    wait_until("el panel lo muestra", lambda: central()["order-service"] == 0, 40)
+    print("    panel:", central())
+
+    path = CONFIG / "order-service.yaml"
+    path.write_text(path.read_text(encoding="utf-8").replace("maximum-pool-size: 10", "maximum-pool-size: 7"), encoding="utf-8")
+    compose("start", "config-server")
+    wait_until("config-server disponible", lambda: request("http://127.0.0.1:18888/actuator/health")[0] == 200)
+    for size in (7, 10):
+        path.write_text((ROOT / "config" / path.name).read_text(encoding="utf-8")
+                        .replace("maximum-pool-size: 10", f"maximum-pool-size: {size}"), encoding="utf-8")
+        subprocess.run(["docker", "restart", f"{PROJECT}-order-service-1"], check=True, capture_output=True)
+        wait_until("order-service disponible", lambda: healthy(ORDERS))
+        expect(int(metric("hikaricp_connections_max")), size, "conexiones máximas tras cambiarlas y reiniciar")
+
+
+def scenario_exposure():
+    """Desde fuera solo se llega a las API a través del gateway."""
+    document = json.loads(subprocess.run(["docker", "compose", "-f", "compose.yaml", "config", "--format", "json"], cwd=ROOT,
+                                         env={**os.environ, **ENV}, capture_output=True, check=True, text=True, encoding="utf-8").stdout)
+    published = {name for name, service in document["services"].items() if service.get("ports")}
+    expect(sorted(published), ["api-gateway", "dynamodb", "keycloak", "observability", "oracle", "rabbitmq"], "publican algún puerto")
+    for path in ("/actuator/env", "/order-service/actuator/prometheus", "/api/v1/unknown"):
+        expect(request(GATEWAY + path, token=token("metrics-reader"))[0], 404, path)
+
+
 SCENARIOS = {name.removeprefix("scenario_"): function
              for name, function in list(globals().items()) if name.startswith("scenario_")}
 
@@ -633,8 +865,9 @@ def main():
     failures = []
     try:
         print("Preparando el entorno...", flush=True)
+        shutil.copytree(ROOT / "config", CONFIG, dirs_exist_ok=True)
         compose("up", "-d", "--build")
-        wait_until("servicios disponibles", lambda: all(map(healthy, (ORDERS, EVENTS, OPERATIONS)))
+        wait_until("servicios disponibles", lambda: all(map(healthy, (GATEWAY, ORDERS, EVENTS, OPERATIONS)))
                    and request("http://localhost:18180/realms/eirp")[0] == 200
                    and request(GRAFANA + "/api/health")[0] == 200, 240)
         for name in args.scenarios or SCENARIOS:
@@ -650,6 +883,7 @@ def main():
     finally:
         if not args.keep:
             compose("down", "-v")
+            shutil.rmtree(CONFIG, ignore_errors=True)
     print("\nFallaron: " + ", ".join(failures) if failures else "\nTodos los escenarios son correctos.")
     return bool(failures)
 

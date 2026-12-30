@@ -23,6 +23,9 @@
       },
       {
         "name": "metrics:read"
+      },
+      {
+        "name": "config:refresh"
       }
     ]
   },
@@ -203,6 +206,24 @@
       ],
       "realmRoles": [
         "audit:read"
+      ]
+    },
+    {
+      "username": "maintainer",
+      "enabled": true,
+      "emailVerified": true,
+      "email": "maintainer@eirp.example",
+      "firstName": "Marta",
+      "lastName": "Demo",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${DEMO_USER_PASSWORD}",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "config:refresh"
       ]
     },
     {
