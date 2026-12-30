@@ -102,4 +102,4 @@ Docker dispone de unos 7,6 GB y el entorno completo ocupa unos 5,1 GB; el desglo
 
 ## Decisiones detalladas
 
-Las decisiones de cada etapa, con sus alternativas, están en el `design.md` de su cambio dentro de `openspec/changes/`. La etapa 4 está en [edge-and-resilience](../openspec/changes/edge-and-resilience/design.md). Las archivadas son [observability](../openspec/changes/archive/2026-12-29-observability/design.md), [recovery-and-replay](../openspec/changes/archive/2026-12-29-recovery-and-replay/design.md) y [order-event-backbone](../openspec/changes/archive/2026-12-29-order-event-backbone/design.md).
+Las decisiones de cada etapa, con sus alternativas, están en el `design.md` de su cambio dentro de `openspec/changes/`. Las terminadas son [edge-and-resilience](../openspec/changes/archive/2026-12-29-edge-and-resilience/design.md), [observability](../openspec/changes/archive/2026-12-29-observability/design.md), [recovery-and-replay](../openspec/changes/archive/2026-12-29-recovery-and-replay/design.md) y [order-event-backbone](../openspec/changes/archive/2026-12-29-order-event-backbone/design.md).

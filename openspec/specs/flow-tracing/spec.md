@@ -4,11 +4,11 @@
 Permite seguir una operación entre servicios, desde la petición hasta su efecto, sin exponer datos sensibles ni depender de que la observabilidad funcione.
 ## Requirements
 ### Requirement: Traza única por orden
-El sistema SHALL registrar en una sola traza todo el recorrido de una orden: la petición HTTP, sus escrituras, la publicación del evento, cada intento de procesarlo y la reserva de inventario.
+El sistema SHALL registrar en una sola traza todo el recorrido de una orden: su entrada por el gateway, la petición HTTP, sus escrituras, la publicación del evento, cada intento de procesarlo y la reserva de inventario.
 
 #### Scenario: Orden procesada
 - **WHEN** se registra una orden y su evento se procesa
-- **THEN** una única traza contiene las operaciones HTTP, RabbitMQ y Oracle de `order-service` y `event-processor`
+- **THEN** una única traza contiene las operaciones HTTP, RabbitMQ y Oracle de `api-gateway`, `order-service` y `event-processor`
 
 #### Scenario: Mensajería caída durante el registro
 - **WHEN** una orden se registra con la mensajería caída y su evento se publica al recuperarse
@@ -73,4 +73,15 @@ El sistema SHALL NOT generar trazas por los sondeos periódicos sin trabajo ni p
 #### Scenario: Sistema en reposo
 - **WHEN** el sistema pasa un minuto sin peticiones, eventos ni reprocesos pendientes
 - **THEN** no aparece ninguna traza nueva
+
+### Requirement: Inicio de la traza en la entrada
+El gateway SHALL iniciar una traza nueva por cada petición externa, sin continuar ni obedecer el contexto de traza que envíe el cliente.
+
+#### Scenario: Cliente que pide no registrar su petición
+- **WHEN** llega una petición con un contexto de traza que indica no registrarla
+- **THEN** la petición queda registrada en una traza nueva
+
+#### Scenario: Peticiones rechazadas
+- **WHEN** el gateway rechaza una petición por límite, plazo o disyuntor
+- **THEN** su traza indica el motivo
 

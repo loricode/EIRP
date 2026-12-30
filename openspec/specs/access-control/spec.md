@@ -25,6 +25,7 @@ El sistema SHALL aplicar estos permisos y responder 403 cuando falte el necesari
 | `failures:operate` | Ver el mensaje original, reprocesar y descartar |
 | `audit:read` | Consultar la auditoría |
 | `metrics:read` | Consultar las métricas |
+| `config:refresh` | Aplicar cambios de configuración en el gateway |
 
 #### Scenario: Permiso insuficiente
 - **WHEN** un usuario con solo `failures:read` intenta reprocesar un fallo
@@ -33,6 +34,10 @@ El sistema SHALL aplicar estos permisos y responder 403 cuando falte el necesari
 #### Scenario: Funciones separadas
 - **WHEN** un operador sin `audit:read` consulta la auditoría
 - **THEN** el sistema responde 403
+
+#### Scenario: Configuración protegida
+- **WHEN** un operador sin `config:refresh` intenta aplicar un cambio de configuración
+- **THEN** el sistema responde 403 y los límites no cambian
 
 ### Requirement: Continuidad sin servidor de identidad
 Los servicios SHALL seguir aceptando tokens vigentes durante una caída del servidor de identidad, siempre que ya conozcan sus claves de firma.
@@ -51,4 +56,11 @@ La consulta de trazas, métricas y logs centralizados SHALL exigir credenciales.
 #### Scenario: Envío desde fuera
 - **WHEN** un programa ajeno al entorno intenta enviar telemetría
 - **THEN** no encuentra ningún puerto publicado para hacerlo
+
+### Requirement: Servicios no expuestos
+Los servicios SHALL ser accesibles desde fuera solo a través del gateway.
+
+#### Scenario: Acceso directo
+- **WHEN** un cliente externo intenta conectarse a `order-service`, `event-processor`, `operations-service` o al servidor de configuración
+- **THEN** no encuentra ningún puerto publicado
 
